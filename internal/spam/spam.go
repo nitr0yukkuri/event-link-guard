@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"event-link-guard/internal/guard"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,10 +24,30 @@ const (
 type Reason string
 
 const (
-	Burst      Reason = "message_burst"
-	RepeatText Reason = "repeat_text"
-	RepeatURL  Reason = "repeat_url"
+	Burst        Reason = "message_burst"
+	RepeatText   Reason = "repeat_text"
+	RepeatURL    Reason = "repeat_url"
+	InternshipAd Reason = "internship_ad"
 )
+
+var englishInternship = regexp.MustCompile(`\b(?:internship|intern)\b`)
+var englishRecruitment = regexp.MustCompile(`\b(?:recruit(?:ment|ing)?|apply|applications?|hiring|hire|sign\s+up)\b`)
+
+// internshipAd requires both an explicit internship reference and recruitment
+// language so ordinary discussion of past internships is not classified as an ad.
+func internshipAd(content string) bool {
+	normalized := strings.ToLower(strings.Join(strings.Fields(content), " "))
+	hasInternship := strings.Contains(normalized, "インターン") || englishInternship.MatchString(normalized)
+	if !hasInternship {
+		return false
+	}
+	for _, term := range []string{"募集", "応募", "エントリー", "申し込", "申込", "求人", "採用"} {
+		if strings.Contains(normalized, term) {
+			return true
+		}
+	}
+	return englishRecruitment.MatchString(normalized)
+}
 
 type Result struct {
 	Reason           Reason
@@ -128,6 +149,14 @@ func (d *Detector) Observe(userID, messageID, content string) Result {
 		u.events = u.events[:maxEvents-1]
 	}
 	u.events = append(u.events, e)
+	if internshipAd(content) {
+		r := Result{Reason: InternshipAd, Count: 1}
+		if u.lastAlert.IsZero() || now.Sub(u.lastAlert) >= alertWindow {
+			r.Alert = true
+			u.lastAlert = now
+		}
+		return r
+	}
 	burst, text := 0, 0
 	counts := make(map[digest]int, len(e.urls))
 	maxURLCount := 0

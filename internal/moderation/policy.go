@@ -11,8 +11,9 @@ type Decision struct {
 }
 
 type Policy struct {
-	EnforceURL bool
-	EnforceSpam bool
+	EnforceURL          bool
+	EnforceSpam         bool
+	EnforceInternshipAd bool
 }
 
 func (p Policy) URL(r guard.Result) Decision {
@@ -29,6 +30,9 @@ func (p Policy) URL(r guard.Result) Decision {
 func (p Policy) Spam(r spam.Result) Decision {
 	if r.Reason == "" || r.Duplicate || r.CapacityExceeded {
 		return Decision{}
+	}
+	if r.Reason == spam.InternshipAd {
+		return Decision{Delete: p.EnforceInternshipAd, Notify: r.Alert}
 	}
 	return Decision{Delete: p.EnforceSpam, Notify: r.Alert}
 }

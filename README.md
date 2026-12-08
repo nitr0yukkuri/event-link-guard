@@ -10,7 +10,7 @@ A lightweight Discord security bot written in Go for event-sharing communities. 
 - No direct requests to posted destinations or redirect resolution.
 - Per-user sliding-window spam detection across configured channels.
 - Independent bounded queues for URL inspection and spam actions.
-- Optional message deletion, private moderation logs, no automatic bans, timeouts or reaction monitoring.
+- Targeted detection of internship recruitment posts, optional deletion, private moderation logs, no automatic bans, timeouts or reaction monitoring.
 
 | Spam rule | Initial threshold |
 | --- | --- |
@@ -37,12 +37,19 @@ $env:DISCORD_LOG_CHANNEL_ID='ADMIN_LOG_CHANNEL_ID'
 $env:ACK_URL_SHARING='true'
 $env:ENFORCE='false'
 $env:SPAM_ENFORCE='false'
+$env:INTERNSHIP_AD_ENFORCE='true'
 go mod tidy
 go test -race ./...
 go run ./cmd/linkguard
 ```
 
-Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed.
+Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion.
+
+## Deploy to Render
+
+`render.yaml` defines a continuously running Go background worker in Singapore. Create a Blueprint from this repository and select the branch to deploy. Render prompts for the Discord token, Google API key, server/channel IDs, and `ACK_URL_SHARING`; enter secrets in Render, never in Git. Set `ACK_URL_SHARING=true` only after reviewing the privacy notice and informing members. URL threat deletion and general burst/repeat deletion start disabled. The targeted internship recruitment rule starts enabled as requested; it matches internship terms together with explicit recruitment or application language. Set `INTERNSHIP_AD_ENFORCE=false` if the server needs a review period before deletion.
+
+The worker uses Render's smallest always-on compute plan. Review the current [Render pricing](https://render.com/pricing) before applying the Blueprint; a background worker is not available on the free compute tier.
 
 ## Privacy and limitations
 
@@ -52,7 +59,7 @@ NO_MATCH means no known threat was returned, not that a link is safe. UNKNOWN re
 
 Spam detection hashes normalized text and URL keys in memory; hashes are not an anonymity guarantee. History is bounded (1024 users, 64 messages per user, 8 URL keys per message). Alerts are throttled per user for 30 seconds. SPAM_ENFORCE=true deletes only the triggering message. Edits do not count as new messages. Bots and webhooks are excluded. Attachments and stickers count as messages, not reactions.
 
-Explicit HTTP(S) extraction does not reproduce Discord's renderer. Bare domains, Unicode hosts, shortener targets, some Markdown, coordinated raids and unconfigured channels/threads may be missed. Bounded queues, outages, REST rate limits and restarts may cause detection or action gaps. Use Discord AutoMod and slow mode as complementary controls. No automatic ban or timeout. Start in monitor-only mode and tune thresholds before enabling deletion.
+Explicit HTTP(S) extraction does not reproduce Discord's renderer. Bare domains, Unicode hosts, shortener targets, some Markdown, coordinated raids and unconfigured channels/threads may be missed. Internship-ad detection uses a small keyword heuristic and may miss paraphrases or match a discussion that also contains recruitment language; review audit logs and tune before broad rollout. Bounded queues, outages, REST rate limits and restarts may cause detection or action gaps. Use Discord AutoMod and slow mode as complementary controls. No automatic ban or timeout. URL and frequency-based deletion remain disabled by default.
 
 Example member notice (Japanese):
 
@@ -69,12 +76,12 @@ Lightweight hexagonal architecture (Ports and Adapters), event-driven modular mo
 - `internal/config`: environment configuration; invalid boolean values are rejected.
 - `cmd/linkguard`: composition root.
 
-See [ADR 0001](docs/adr/0001-hexagonal-architecture.md). Normal message creates without URLs avoid REST lookup. Edit events are refreshed. REST requests use timeouts and do not retry rate limits automatically; failures are logged. Queues are best effort.
+See [ADR 0001](docs/adr/0001-hexagonal-architecture.md). Message creates without URLs avoid REST lookup. URL-bearing creates and edit events are refreshed by the worker before inspection, so queued Gateway snapshots are never sent to Safe Browsing. REST requests use timeouts and do not retry rate limits automatically; failures are logged. Queues are best effort.
 
 ## Verification
 
-- Detection and moderation policy tests are included. Refactor CI results must be checked before deployment.
-- Full application build, live Gateway integration and live Google API requests remain unverified. go.sum has not yet been generated in the restricted development environment.
+- CI runs `go mod tidy`, `go vet ./...`, `go test -race ./...` and `go build ./cmd/linkguard`.
+- Live Gateway integration and live Google API requests remain unverified.
 - Before production: integration tests, URL fuzz tests, dependency security review, load tests, privacy-preserving threat lookup and alert aggregation.
 
 ## References

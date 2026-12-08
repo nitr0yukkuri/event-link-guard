@@ -65,6 +65,31 @@ func TestRepeatURL(t *testing.T) {
 		*n = n.Add(6 * time.Second)
 	}
 }
+
+func TestInternshipAd(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "Japanese recruitment", text: "長期インターンを募集中！応募はこちら", want: true},
+		{name: "Japanese entry", text: "サマーインターンのエントリー受付中", want: true},
+		{name: "English applications", text: "Internship applications are open. Apply now.", want: true},
+		{name: "past experience", text: "インターンの経験を共有します", want: false},
+		{name: "discussion", text: "We discussed internship projects at school.", want: false},
+		{name: "unrelated internal recruitment", text: "内部の案内を募集しています", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, _ := clocked()
+			r := d.Observe("u", "m", tc.text)
+			if got := r.Reason == InternshipAd; got != tc.want {
+				t.Fatalf("reason = %q, want internship ad %v", r.Reason, tc.want)
+			}
+		})
+	}
+}
+
 func TestDifferentUsersAndURLs(t *testing.T) {
 	d, n := clocked()
 	for i := 0; i < 10; i++ {
