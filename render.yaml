@@ -4,8 +4,8 @@ services:
     runtime: go
     region: singapore
     plan: 0.5c-512mb
-    buildCommand: go build -tags netgo -ldflags '-s -w' -o bin/linkguard ./cmd/linkguard
-    startCommand: ./bin/linkguard
+    buildCommand: go build -tags netgo -ldflags '-s -w' -o linkguard ./cmd/linkguard
+    startCommand: ./linkguard
     maxShutdownDelaySeconds: 60
     envVars:
       - key: DISCORD_TOKEN
