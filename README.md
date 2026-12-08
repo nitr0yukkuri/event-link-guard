@@ -2,7 +2,7 @@
 
 A lightweight Discord security bot written in Go for event-sharing communities. Focused on malicious URLs and message spam.
 
-**v0.2 — experimental MVP. Monitor-only by default. Not yet validated against a live Discord server or Google API.**
+**v0.2 — experimental MVP. URL and general spam actions default to monitor-only. The Render hobby blueprint enables targeted internship-ad deletion. Not yet validated against a live Discord server or Google API.**
 
 ## Features
 
@@ -45,11 +45,13 @@ go run ./cmd/linkguard
 
 Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion.
 
-## Deploy to Render
+## Free hobby deployment (Render + Cloudflare)
 
-`render.yaml` defines a continuously running Go background worker in Singapore. Create a Blueprint from this repository and select the branch to deploy. Render prompts for the Discord token, Google API key, server/channel IDs, and `ACK_URL_SHARING`; enter secrets in Render, never in Git. Set `ACK_URL_SHARING=true` only after reviewing the privacy notice and informing members. URL threat deletion and general burst/repeat deletion start disabled. The targeted internship recruitment rule starts enabled as requested; it matches internship terms together with explicit recruitment or application language. Set `INTERNSHIP_AD_ENFORCE=false` if the server needs a review period before deletion.
+`render.yaml` defines a free Render web service in Singapore with a private-purpose `/healthz` endpoint. Render's free web service sleeps without inbound traffic, so `keepalive/worker.mjs` uses a free Cloudflare Cron Trigger every five minutes to ping it. Deploy the Render Blueprint first, then deploy the Worker from `keepalive/` with Wrangler and set `RENDER_HEALTH_URL` to the Render service's HTTPS URL ending in `/healthz` (`npx wrangler secret put RENDER_HEALTH_URL`).
 
-The worker uses Render's smallest always-on compute plan. Review the current [Render pricing](https://render.com/pricing) before applying the Blueprint; a background worker is not available on the free compute tier.
+During the Render Blueprint setup, enter the Discord token, Google API key, server/channel IDs, and `ACK_URL_SHARING` in Render; never add credentials to Git. Set `ACK_URL_SHARING=true` only after reviewing the privacy notice and informing members. URL threat deletion and general burst/repeat deletion start disabled. The targeted internship recruitment rule starts enabled as requested; it matches internship terms together with explicit recruitment or application language. Set `INTERNSHIP_AD_ENFORCE=false` if the server needs a review period before deletion.
+
+This is a hobby setup, not a production uptime guarantee. Render grants 750 free instance-hours per workspace per month, shared with other free services, and may restart or suspend free services; the keepalive Worker can also miss a scheduled run. If a payment method is attached, usage beyond free allowances can incur charges. Check workspace usage and billing before deployment. See [Render free-tier limits](https://render.com/docs/free) and [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
 
 ## Privacy and limitations
 

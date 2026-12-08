@@ -1,9 +1,10 @@
 services:
-  - type: worker
+  - type: web
     name: event-link-guard
     runtime: go
     region: singapore
-    plan: 0.5c-512mb
+    plan: free
+    healthCheckPath: /healthz
     buildCommand: go build -tags netgo -ldflags '-s -w' -o linkguard ./cmd/linkguard
     startCommand: ./linkguard
     maxShutdownDelaySeconds: 60
