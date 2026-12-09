@@ -53,6 +53,8 @@ The outbound Discord WebSocket cannot use Durable Object WebSocket hibernation, 
 
 Deploy from the repository's `cloudflare/` directory:
 
+For Cloudflare Workers Builds, connect this repository, set the root directory to `cloudflare`, and select the branch containing this runtime as the production branch. Keep preview builds disabled until preview-specific bindings and secrets are configured.
+
 1. Create a Cloudflare account on the Free plan and install Node.js.
 2. Create a Discord application and bot. Enable Message Content Intent, invite it to the server, and grant only View Channel, Read Message History, Send Messages in the log channel, and Manage Messages where deletions are enabled.
 3. Review the privacy notice above and notify members before enabling URL inspection.
