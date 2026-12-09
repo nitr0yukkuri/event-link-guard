@@ -1,8 +1,8 @@
 # Event Link Guard
 
-A lightweight Discord security bot written in Go for event-sharing communities. Focused on malicious URLs and message spam.
+A lightweight Discord security bot for event-sharing communities. The primary runtime is Go; `cloudflare/` contains a Cloudflare Workers and Durable Objects port. Focused on malicious URLs and message spam.
 
-**v0.2 — experimental MVP. URL and general spam actions default to monitor-only. The Render hobby blueprint enables targeted internship-ad deletion. Not yet validated against a live Discord server or Google API.**
+**Experimental MVP. URL and general spam actions default to monitor-only. Internship recruitment deletion is independently configurable. The Go and Workers runtimes have not been validated against a live Discord server or Google API.**
 
 ## Features
 
@@ -43,15 +43,26 @@ go test -race ./...
 go run ./cmd/linkguard
 ```
 
-Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion.
+Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A long-lived Discord Gateway connection is required; use the Go process or the Cloudflare Durable Object runtime. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion.
 
-## Free hobby deployment (Render + Cloudflare)
+## Free Cloudflare Workers deployment
 
-`render.yaml` defines a free Render web service in Singapore with a private-purpose `/healthz` endpoint. Render's free web service sleeps without inbound traffic, so `keepalive/worker.mjs` uses a free Cloudflare Cron Trigger every five minutes to ping it. Deploy the Render Blueprint first, then deploy the Worker from `keepalive/` with Wrangler and set `RENDER_HEALTH_URL` to the Render service's HTTPS URL ending in `/healthz` (`npx wrangler secret put RENDER_HEALTH_URL`).
+`cloudflare/` is a Workers-only port. A Cron Trigger runs every minute and asks one SQLite-backed Durable Object to connect or reconnect to Discord Gateway. The Durable Object handles Gateway heartbeats, session resume, message moderation, Discord REST actions, and Google Safe Browsing checks. No Render service or external VM is needed.
 
-During the Render Blueprint setup, enter the Discord token, Google API key, server/channel IDs, and `ACK_URL_SHARING` in Render; never add credentials to Git. Set `ACK_URL_SHARING=true` only after reviewing the privacy notice and informing members. URL threat deletion and general burst/repeat deletion start disabled. The targeted internship recruitment rule starts enabled as requested; it matches internship terms together with explicit recruitment or application language. Set `INTERNSHIP_AD_ENFORCE=false` if the server needs a review period before deletion.
+The outbound Discord WebSocket cannot use Durable Object WebSocket hibernation, so its heartbeat timer keeps the object active. Cloudflare's Free plan currently includes 13,000 Durable Object GB-seconds and 100,000 requests per day. A continuously active 128 MB object is roughly 10,800 GB-seconds per day before overhead, leaving a modest margin. Incoming WebSocket messages receive 20:1 request billing; a busy server, storage use, or other Workers in the same account can consume the free allowance. On the Free plan, exceeding a quota causes operations to fail rather than charging overages. This is suitable to try for a small community, not a production uptime guarantee. Check current account usage before enabling enforcement. See [Durable Object pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) and [outbound WebSocket lifecycle](https://developers.cloudflare.com/durable-objects/best-practices/websockets/).
 
-This is a hobby setup, not a production uptime guarantee. Render grants 750 free instance-hours per workspace per month, shared with other free services, and may restart or suspend free services; the keepalive Worker can also miss a scheduled run. If a payment method is attached, usage beyond free allowances can incur charges. Check workspace usage and billing before deployment. See [Render free-tier limits](https://render.com/docs/free) and [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
+Deploy from the repository's `cloudflare/` directory:
+
+1. Create a Cloudflare account on the Free plan and install Node.js.
+2. Create a Discord application and bot. Enable Message Content Intent, invite it to the server, and grant only View Channel, Read Message History, Send Messages in the log channel, and Manage Messages where deletions are enabled.
+3. Review the privacy notice above and notify members before enabling URL inspection.
+4. Run `npm install`, then `npx wrangler login` and `npm run deploy`. The first deploy is safe without credentials: `ACK_URL_SHARING` defaults to `false`, so the bot will remain disconnected.
+5. In Worker Settings > Variables and Secrets, add encrypted secrets for `DISCORD_TOKEN`, `GOOGLE_API_KEY`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_IDS`, `DISCORD_LOG_CHANNEL_ID`, and optionally `SPAM_CHANNEL_IDS`. Then set `ACK_URL_SHARING=true` only after the privacy review and member notice. `ENFORCE` and `SPAM_ENFORCE` default to `false`; `INTERNSHIP_AD_ENFORCE` defaults to `true` as requested and can be set to `false` for an observation period.
+6. Use `npm test` for the local detection checks and `npx wrangler tail` to inspect runtime logs. Never put tokens in Git or this chat.
+
+Worker settings must be present before the first successful connection. If configuration is incomplete, the bot stays disconnected and the scheduled check retries each minute. The Worker uses one Gateway connection and is intended for one small guild; it does not shard. Cloudflare may restart a Durable Object or miss a scheduled check, and Discord or Google outages, REST limits, and free quotas can leave moderation actions delayed or skipped.
+
+The earlier Render + Cloudflare keepalive blueprint remains as an alternative in `render.yaml` and `keepalive/`, but is not required for the Workers-only setup.
 
 ## Privacy and limitations
 
@@ -96,3 +107,4 @@ See [ADR 0001](docs/adr/0001-hexagonal-architecture.md). Message creates without
 ## License
 
 MIT
+

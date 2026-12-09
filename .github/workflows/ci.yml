@@ -19,3 +19,18 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./cmd/linkguard
+  cloudflare-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npx wrangler deploy --dry-run --config wrangler.toml
+
