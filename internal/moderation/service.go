@@ -173,7 +173,16 @@ func (s *Service) processSpam(ctx context.Context, j spamJob) {
 	d := s.policy.Spam(j.result)
 	outcome := "retained"
 	if d.Delete {
-		outcome = s.delete(ctx, j.message.Ref)
+		if j.result.Reason == spam.InternshipAd {
+			current, err := s.read(ctx, j.message.Ref)
+			if err == nil && current.Ref == j.message.Ref && eligible(current) && current.UserID == j.message.UserID && (current.GuildID == "" || current.GuildID == s.scope.GuildID) && spam.IsInternshipAd(current.Content) {
+				outcome = s.delete(ctx, j.message.Ref)
+			} else {
+				outcome = "changed_or_unavailable"
+			}
+		} else {
+			outcome = s.delete(ctx, j.message.Ref)
+		}
 	}
 	s.report(ctx, Audit{Ref: j.message.Ref, UserID: j.message.UserID, Kind: "spam", Reason: string(j.result.Reason), Count: j.result.Count, Outcome: outcome}, d.Notify)
 }

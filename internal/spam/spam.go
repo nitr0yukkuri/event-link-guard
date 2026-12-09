@@ -35,7 +35,7 @@ var englishRecruitment = regexp.MustCompile(`\b(?:recruit(?:ment|ing)?|apply|app
 
 // internshipAd requires both an explicit internship reference and recruitment
 // language so ordinary discussion of past internships is not classified as an ad.
-func internshipAd(content string) bool {
+func IsInternshipAd(content string) bool {
 	normalized := strings.ToLower(strings.Join(strings.Fields(content), " "))
 	hasInternship := strings.Contains(normalized, "インターン") || englishInternship.MatchString(normalized)
 	if !hasInternship {
@@ -149,7 +149,7 @@ func (d *Detector) Observe(userID, messageID, content string) Result {
 		u.events = u.events[:maxEvents-1]
 	}
 	u.events = append(u.events, e)
-	if internshipAd(content) {
+	if IsInternshipAd(content) {
 		r := Result{Reason: InternshipAd, Count: 1}
 		if u.lastAlert.IsZero() || now.Sub(u.lastAlert) >= alertWindow {
 			r.Alert = true

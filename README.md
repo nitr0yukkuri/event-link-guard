@@ -31,6 +31,7 @@ PowerShell:
 ```powershell
 $env:DISCORD_TOKEN='YOUR_BOT_TOKEN'
 $env:GOOGLE_API_KEY='YOUR_API_KEY'
+$env:URL_SCAN='true'
 $env:DISCORD_GUILD_ID='YOUR_SERVER_ID'
 $env:DISCORD_CHANNEL_IDS='EVENT_CHANNEL_ID'
 $env:DISCORD_LOG_CHANNEL_ID='ADMIN_LOG_CHANNEL_ID'
@@ -43,7 +44,7 @@ go test -race ./...
 go run ./cmd/linkguard
 ```
 
-Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A long-lived Discord Gateway connection is required; use the Go process or the Cloudflare Durable Object runtime. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion.
+Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A long-lived Discord Gateway connection is required; use the Go process or the Cloudflare Durable Object runtime. Internship ads are detected only when a message mentions インターン / internship and also contains recruitment language such as 募集, 応募, エントリー, 申込, 求人, 採用, recruit, or apply. `INTERNSHIP_AD_ENFORCE` controls deletion of this targeted rule; `SPAM_ENFORCE` independently controls burst and repeat deletion. `URL_SCAN` defaults to `true`; set it to `false` to run internship and frequency moderation without a Google API key or sending URLs to Google. In that mode, set `SPAM_CHANNEL_IDS` to the channels to monitor.
 
 ## Free Cloudflare Workers deployment
 
@@ -58,8 +59,8 @@ For Cloudflare Workers Builds, connect this repository, set the root directory t
 1. Create a Cloudflare account on the Free plan and install Node.js.
 2. Create a Discord application and bot. Enable Message Content Intent, invite it to the server, and grant only View Channel, Read Message History, Send Messages in the log channel, and Manage Messages where deletions are enabled.
 3. Review the privacy notice above and notify members before enabling URL inspection.
-4. Run `npm install`, then `npx wrangler login` and `npm run deploy`. The first deploy is safe without credentials: `ACK_URL_SHARING` defaults to `false`, so the bot will remain disconnected.
-5. In Worker Settings > Variables and Secrets, add encrypted secrets for `DISCORD_TOKEN`, `GOOGLE_API_KEY`, `DISCORD_GUILD_ID`, `DISCORD_CHANNEL_IDS`, `DISCORD_LOG_CHANNEL_ID`, and optionally `SPAM_CHANNEL_IDS`. Then set `ACK_URL_SHARING=true` only after the privacy review and member notice. `ENFORCE` and `SPAM_ENFORCE` default to `false`; `INTERNSHIP_AD_ENFORCE` defaults to `true` as requested and can be set to `false` for an observation period.
+4. Run `npm ci`, then `npx wrangler login` and `npm run deploy`. The first deploy is safe without credentials: `ACK_URL_SHARING` defaults to `false`, so the bot will remain disconnected.
+5. In Worker Settings > Variables and Secrets, add `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_LOG_CHANNEL_ID`, and `SPAM_CHANNEL_IDS` for the internship-only mode. Set `URL_SCAN=false` and leave `GOOGLE_API_KEY` and `ACK_URL_SHARING` unset; this avoids sending message URLs to Google. To enable URL checks, also add `GOOGLE_API_KEY`, set `DISCORD_CHANNEL_IDS`, review the privacy notice, and set `ACK_URL_SHARING=true`. `ENFORCE` and `SPAM_ENFORCE` default to `false`; `INTERNSHIP_AD_ENFORCE` defaults to `true` and can be set to `false` for an observation period.
 6. Use `npm test` for the local detection checks and `npx wrangler tail` to inspect runtime logs. Never put tokens in Git or this chat.
 
 Worker settings must be present before the first successful connection. If configuration is incomplete, the bot stays disconnected and the scheduled check retries each minute. The Worker uses one Gateway connection and is intended for one small guild; it does not shard. Cloudflare may restart a Durable Object or miss a scheduled check, and Discord or Google outages, REST limits, and free quotas can leave moderation actions delayed or skipped.
@@ -109,4 +110,3 @@ See [ADR 0001](docs/adr/0001-hexagonal-architecture.md). Message creates without
 ## License
 
 MIT
-

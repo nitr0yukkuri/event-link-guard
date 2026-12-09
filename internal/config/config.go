@@ -27,8 +27,16 @@ func channels(raw string) map[string]bool {
 }
 
 func boolean(name string) (bool, error) {
-	switch os.Getenv(name) {
-	case "", "false":
+	return booleanDefault(name, false)
+}
+
+func booleanDefault(name string, fallback bool) (bool, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+	switch value {
+	case "false":
 		return false, nil
 	case "true":
 		return true, nil
@@ -45,15 +53,27 @@ func validID(id string) bool {
 func Load() (Config, error) {
 	c := Config{Token: os.Getenv("DISCORD_TOKEN"), GoogleKey: os.Getenv("GOOGLE_API_KEY"), LogChannel: os.Getenv("DISCORD_LOG_CHANNEL_ID")}
 	c.Scope.GuildID = os.Getenv("DISCORD_GUILD_ID")
-	c.Scope.URLChannels = channels(os.Getenv("DISCORD_CHANNEL_IDS"))
-	c.Scope.SpamChannels = c.Scope.URLChannels
+	configuredURLChannels := channels(os.Getenv("DISCORD_CHANNEL_IDS"))
+	urlScan, err := booleanDefault("URL_SCAN", true)
+	if err != nil {
+		return Config{}, err
+	}
+	c.Scope.URLChannels = configuredURLChannels
+	if !urlScan {
+		c.Scope.URLChannels = map[string]bool{}
+	}
+	c.Scope.SpamChannels = configuredURLChannels
 	if raw := strings.TrimSpace(os.Getenv("SPAM_CHANNEL_IDS")); raw != "" {
 		c.Scope.SpamChannels = channels(raw)
 	}
-	if c.Token == "" || c.GoogleKey == "" || !validID(c.Scope.GuildID) || !validID(c.LogChannel) {
+	if c.Token == "" || (urlScan && c.GoogleKey == "") || !validID(c.Scope.GuildID) || !validID(c.LogChannel) {
 		return Config{}, errors.New("missing credentials or invalid Discord IDs")
 	}
-	for _, group := range []map[string]bool{c.Scope.URLChannels, c.Scope.SpamChannels} {
+	groups := []map[string]bool{c.Scope.SpamChannels}
+	if urlScan {
+		groups = append(groups, c.Scope.URLChannels)
+	}
+	for _, group := range groups {
 		if len(group) == 0 || group[c.LogChannel] {
 			return Config{}, errors.New("empty channel list or monitored log channel")
 		}
@@ -63,12 +83,14 @@ func Load() (Config, error) {
 			}
 		}
 	}
-	ack, err := boolean("ACK_URL_SHARING")
-	if err != nil {
-		return Config{}, err
-	}
-	if !ack {
-		return Config{}, errors.New("review privacy notice before enabling URL sharing")
+	if urlScan {
+		ack, err := boolean("ACK_URL_SHARING")
+		if err != nil {
+			return Config{}, err
+		}
+		if !ack {
+			return Config{}, errors.New("review privacy notice before enabling URL sharing")
+		}
 	}
 	if c.Policy.EnforceURL, err = boolean("ENFORCE"); err != nil {
 		return Config{}, err
@@ -76,7 +98,7 @@ func Load() (Config, error) {
 	if c.Policy.EnforceSpam, err = boolean("SPAM_ENFORCE"); err != nil {
 		return Config{}, err
 	}
-	if c.Policy.EnforceInternshipAd, err = boolean("INTERNSHIP_AD_ENFORCE"); err != nil {
+	if c.Policy.EnforceInternshipAd, err = booleanDefault("INTERNSHIP_AD_ENFORCE", true); err != nil {
 		return Config{}, err
 	}
 	return c, nil

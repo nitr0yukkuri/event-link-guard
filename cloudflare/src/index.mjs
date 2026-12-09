@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { loadConfig } from "./config.mjs";
 import { extractLinks, inspectLinks, Verdict, urlDecision } from "./core.mjs";
 import { GoogleSafeBrowsing } from "./safe-browsing.mjs";
 import { isInternshipAd, SpamDetector, spamDecision, SpamReason } from "./spam.mjs";
@@ -9,54 +10,6 @@ const MESSAGE_CONTENT_INTENTS = (1 << 9) | (1 << 15);
 const MAX_GATEWAY_EVENTS = 256;
 const MAX_URL_JOBS = 64;
 const MAX_SPAM_JOBS = 128;
-const MAX_U64 = (1n << 64n) - 1n;
-
-function validId(value) {
-	if (!/^[1-9]\d*$/u.test(value)) return false;
-	try { return BigInt(value) <= MAX_U64; } catch { return false; }
-}
-
-function parseChannels(value) {
-	const channels = new Set(value.split(",").map((part) => part.trim()).filter(Boolean));
-	for (const id of channels) if (!validId(id)) throw new Error("invalid monitored channel ID");
-	return channels;
-}
-
-function parseBoolean(env, name, fallback) {
-	const value = env[name];
-	if (value === undefined || value === "") return fallback;
-	if (value === "true") return true;
-	if (value === "false") return false;
-	throw new Error(`${name} must be true or false`);
-}
-
-function loadConfig(env) {
-	const token = env.DISCORD_TOKEN || "";
-	const googleKey = env.GOOGLE_API_KEY || "";
-	const guildId = (env.DISCORD_GUILD_ID || "").trim();
-	const logChannelId = (env.DISCORD_LOG_CHANNEL_ID || "").trim();
-	const urlChannels = parseChannels(env.DISCORD_CHANNEL_IDS || "");
-	const spamChannels = (env.SPAM_CHANNEL_IDS || "").trim()
-		? parseChannels(env.SPAM_CHANNEL_IDS)
-		: new Set(urlChannels);
-	if (!token || !googleKey || !validId(guildId) || !validId(logChannelId)) throw new Error("missing credentials or invalid Discord IDs");
-	for (const channels of [urlChannels, spamChannels]) {
-		if (!channels.size || channels.has(logChannelId)) throw new Error("empty channel list or monitored log channel");
-	}
-	if (parseBoolean(env, "ACK_URL_SHARING", false) !== true) throw new Error("review privacy notice and set ACK_URL_SHARING=true before starting");
-	return {
-		token,
-		googleKey,
-		guildId,
-		logChannelId,
-		urlChannels,
-		spamChannels,
-		enforceURL: parseBoolean(env, "ENFORCE", false),
-		enforceSpam: parseBoolean(env, "SPAM_ENFORCE", false),
-		enforceInternshipAd: parseBoolean(env, "INTERNSHIP_AD_ENFORCE", true),
-	};
-}
-
 function messageRef(channelId, messageId) {
 	return { channelId: String(channelId || ""), messageId: String(messageId || "") };
 }
@@ -114,12 +67,12 @@ export class EventLinkGuardBot extends DurableObject {
 	}
 
 	#getConfig() {
-		const names = ["DISCORD_TOKEN", "GOOGLE_API_KEY", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_IDS", "SPAM_CHANNEL_IDS", "DISCORD_LOG_CHANNEL_ID", "ACK_URL_SHARING", "ENFORCE", "SPAM_ENFORCE", "INTERNSHIP_AD_ENFORCE"];
+		const names = ["DISCORD_TOKEN", "GOOGLE_API_KEY", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_IDS", "SPAM_CHANNEL_IDS", "DISCORD_LOG_CHANNEL_ID", "URL_SCAN", "ACK_URL_SHARING", "ENFORCE", "SPAM_ENFORCE", "INTERNSHIP_AD_ENFORCE"];
 		const nextSnapshot = names.map((name) => String(this.env[name] || ""));
 		const changed = !this.configSnapshot || nextSnapshot.some((value, index) => value !== this.configSnapshot[index]);
 		if (changed) {
 			this.config = loadConfig(this.env);
-			this.checker = new GoogleSafeBrowsing(this.config.googleKey);
+			this.checker = this.config.urlScan ? new GoogleSafeBrowsing(this.config.googleKey) : null;
 			this.configSnapshot = nextSnapshot;
 			this.fatalGatewayError = false;
 		}
@@ -565,4 +518,3 @@ export default {
 		return new Response("Not Found", { status: 404 });
 	},
 };
-

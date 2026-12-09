@@ -154,9 +154,43 @@ func TestSpamPolicy(t *testing.T) {
 	}
 	for _, enforce := range []bool{false, true} {
 		s, f, m, _ := fixture(Policy{EnforceSpam: false, EnforceInternshipAd: enforce}, guard.NoMatch)
+		f.current.Content = "インターン募集 応募はこちら"
 		s.processSpam(context.Background(), spamJob{message: m, result: spam.Result{Reason: spam.InternshipAd, Count: 1, Alert: true}})
-		if (f.deletes == 1) != enforce || len(f.audits) != 1 || f.reads != 0 {
+		wantReads := 0
+		if enforce {
+			wantReads = 1
+		}
+		if (f.deletes == 1) != enforce || len(f.audits) != 1 || f.reads != wantReads {
 			t.Fatalf("internship policy enforcement=%v, unexpected actions: %+v", enforce, f)
 		}
+	}
+}
+
+func TestInternshipDeletionRechecksCurrentMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mutate     func(*Message)
+		readErr    error
+		wantDelete bool
+	}{
+		{name: "still an internship ad", wantDelete: true},
+		{name: "edited to benign content", mutate: func(m *Message) { m.Content = "インターンの思い出" }},
+		{name: "author changed", mutate: func(m *Message) { m.UserID = "another-user" }},
+		{name: "guild changed", mutate: func(m *Message) { m.GuildID = "another-guild" }},
+		{name: "automated author", mutate: func(m *Message) { m.Automated = true }},
+		{name: "message unavailable", readErr: errors.New("not found")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, m, _ := fixture(Policy{EnforceInternshipAd: true}, guard.NoMatch)
+			f.current.Content = "インターン募集 応募はこちら"
+			if tc.mutate != nil {
+				tc.mutate(&f.current)
+			}
+			f.readErr = tc.readErr
+			s.processSpam(context.Background(), spamJob{message: m, result: spam.Result{Reason: spam.InternshipAd, Count: 1, Alert: true}})
+			if f.reads != 1 || (f.deletes == 1) != tc.wantDelete || len(f.audits) != 1 {
+				t.Fatalf("unexpected actions: %+v", f)
+			}
+		})
 	}
 }
