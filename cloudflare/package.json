@@ -1,0 +1,13 @@
+{
+	"name": "event-link-guard-cloudflare",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test": "node --test src/*.test.mjs",
+		"dev": "wrangler dev",
+		"deploy": "wrangler deploy"
+	},
+	"devDependencies": {
+		"wrangler": "4.171.1"
+	}
+}

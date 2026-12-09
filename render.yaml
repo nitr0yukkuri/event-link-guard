@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: event-link-guard
+    runtime: go
+    region: singapore
+    plan: free
+    healthCheckPath: /healthz
+    buildCommand: go build -tags netgo -ldflags '-s -w' -o linkguard ./cmd/linkguard
+    startCommand: ./linkguard
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: URL_SCAN
+        value: "true"
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: DISCORD_CHANNEL_IDS
+        sync: false
+      - key: DISCORD_LOG_CHANNEL_ID
+        sync: false
+      - key: ACK_URL_SHARING
+        sync: false
+      - key: ENFORCE
+        value: "false"
+      - key: SPAM_ENFORCE
+        value: "false"
+      - key: INTERNSHIP_AD_ENFORCE
+        value: "true"

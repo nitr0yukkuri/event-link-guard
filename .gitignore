@@ -1,4 +1,8 @@
 .env
 .env.*
 !.env.example
-linkguard
+.dev.vars
+!.dev.vars.example
+node_modules/
+/linkguard
+/linkguard.exe
