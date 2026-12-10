@@ -4,6 +4,7 @@ import (
 	"context"
 	"event-link-guard/internal/guard"
 	"event-link-guard/internal/spam"
+	"event-link-guard/internal/share"
 	"fmt"
 	"github.com/bwmarrin/discordgo"
 	"log/slog"
@@ -51,6 +52,20 @@ func main() {
 	if len(spamChannels) == 0 || spamChannels[logChannel] {
 		slog.Error("invalid spam channel config")
 		os.Exit(1)
+	}
+	var bridge *share.Bridge
+	shareJobs := make(chan share.Payload, 64)
+	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
+		if os.Getenv("ACK_COMMUNITY_WEB_SHARING") != "true" {
+			slog.Error("review community web sharing notice before enabling")
+			os.Exit(1)
+		}
+		var err error
+		bridge, err = share.New(os.Getenv("COMMUNITY_SHARE_ENDPOINT"), os.Getenv("COMMUNITY_SHARE_TOKEN"), guild, os.Getenv("COMMUNITY_SHARE_CHANNEL_IDS"), channels)
+		if err != nil {
+			slog.Error("invalid community share configuration")
+			os.Exit(1)
+		}
 	}
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
@@ -130,6 +145,23 @@ func main() {
 			}
 		}
 	}()
+	// Community sharing is independent of moderation. Never block the URL worker.
+	if bridge != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case p := <-shareJobs:
+					if err := bridge.Send(ctx, p); err != nil {
+						slog.Warn("community share failed")
+					}
+				}
+			}
+		}()
+	}
 	// One URL worker keeps external API load bounded.
 	wg.Add(1)
 	go func() {
@@ -154,6 +186,16 @@ func main() {
 				r := guard.Inspect(c, checker, m.Content)
 				done()
 				if r.Verdict == guard.NoMatch {
+					if bridge != nil {
+						for _, p := range bridge.Candidates(guild, j.channel, m.Content) {
+							select {
+							case <-ctx.Done():
+							case shareJobs <- p:
+							default:
+								slog.Warn("community share queue full")
+							}
+						}
+					}
 					continue
 				}
 				action := "retained"

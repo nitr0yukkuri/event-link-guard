@@ -74,3 +74,6 @@ Example member notice (Japanese):
 ## License
 
 MIT
+
+## Optional community website bridge
+Disabled by default. Inform members and obtain permission for official event URLs in explicitly selected public-event channels to be used by the community website. Set `ACK_COMMUNITY_WEB_SHARING=true`, `COMMUNITY_SHARE_ENABLED=true`, `COMMUNITY_SHARE_ENDPOINT` (trusted HTTPS `/share` receiver), a dedicated 32-byte-or-longer random base64url `COMMUNITY_SHARE_TOKEN`, and `COMMUNITY_SHARE_CHANNEL_IDS` (subset of monitored channels). Only explicit public HTTPS links in NO_MATCH messages are forwarded; this is not a safety guarantee. Receiver also checks exact guild/channel and allowlisted official paths. No author, message ID or message body is sent. No direct request to posted destinations. The independent 64-entry queue is best-effort: full queues, failures, restarts and rate limits can lose candidates; re-share or use the existing review workflow. No backfill, no automatic publication. Message removal does not automatically revoke a historical share; the website operator handles corrections/unpublication. Existing moderation defaults are unchanged. The website receiver is implemented in [event-community-lp PR #68](https://github.com/nitr0yukkuri/event-community-lp/pull/68). Live configuration and consent are not included.
