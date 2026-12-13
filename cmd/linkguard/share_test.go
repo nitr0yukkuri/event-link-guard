@@ -7,6 +7,7 @@ import (
 	"event-link-guard/internal/share"
 	"github.com/bwmarrin/discordgo"
 	"testing"
+	"time"
 )
 
 func TestUnchangedShareMessage(t *testing.T) {
@@ -73,5 +74,70 @@ func TestCheckAndSend(t *testing.T) {
 				t.Fatalf("sent=%d err=%v", sent, err)
 			}
 		})
+	}
+}
+
+func TestRetryRechecksMessage(t *testing.T) {
+	content := "https://events.example.net/a"
+	job := shareJob{payload: share.Payload{ChannelID: "channel", URL: content}, messageID: "message", authorID: "author", contentHash: sha256.Sum256([]byte(content))}
+	for _, tc := range []struct {
+		name                string
+		changed, cancel     bool
+		first               error
+		wantFetch, wantSend int
+	}{
+		{"temporary success", false, false, &share.RetryableError{Delay: time.Second}, 2, 2},
+		{"edited before retry", true, false, &share.RetryableError{Delay: time.Second}, 2, 1},
+		{"cancelled while waiting", false, true, &share.RetryableError{Delay: time.Second}, 1, 1},
+		{"permanent failure", false, false, errors.New("unauthorized"), 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetched, sent := 0, 0
+			fetch := func(context.Context, string, string) (*discordgo.Message, error) {
+				fetched++
+				c := content
+				if tc.changed && fetched > 1 {
+					c = "edited"
+				}
+				return &discordgo.Message{ID: "message", ChannelID: "channel", Content: c, Author: &discordgo.User{ID: "author"}}, nil
+			}
+			send := func(context.Context, share.Payload) error {
+				sent++
+				if sent == 1 {
+					return tc.first
+				}
+				return nil
+			}
+			wait := func(context.Context, time.Duration) error {
+				if tc.cancel {
+					return context.Canceled
+				}
+				return nil
+			}
+			err := checkAndSendWithRetry(context.Background(), job, fetch, send, wait)
+			if fetched != tc.wantFetch || sent != tc.wantSend {
+				t.Fatalf("fetch=%d sent=%d", fetched, sent)
+			}
+			if tc.name == "temporary success" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.name != "temporary success" && err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+func TestRetryIsBounded(t *testing.T) {
+	content := "https://events.example.net/a"
+	job := shareJob{payload: share.Payload{ChannelID: "channel", URL: content}, messageID: "message", authorID: "author", contentHash: sha256.Sum256([]byte(content))}
+	fetch := func(context.Context, string, string) (*discordgo.Message, error) {
+		return &discordgo.Message{ID: "message", ChannelID: "channel", Content: content, Author: &discordgo.User{ID: "author"}}, nil
+	}
+	sent := 0
+	send := func(context.Context, share.Payload) error { sent++; return &share.RetryableError{Delay: time.Second} }
+	wait := func(context.Context, time.Duration) error { return nil }
+	if err := checkAndSendWithRetry(context.Background(), job, fetch, send, wait); err == nil || sent != 2 {
+		t.Fatalf("sent=%d err=%v", sent, err)
 	}
 }

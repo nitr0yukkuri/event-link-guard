@@ -51,6 +51,31 @@ func checkAndSend(ctx context.Context, job shareJob, fetch func(context.Context,
 	return send(ctx, job.payload)
 }
 
+// Retry at most once, checking the original Discord message on every attempt.
+// The in-memory queue remains best-effort; restarts and a full queue lose work.
+func checkAndSendWithRetry(ctx context.Context, job shareJob, fetch func(context.Context, string, string) (*discordgo.Message, error), send func(context.Context, share.Payload) error, wait func(context.Context, time.Duration) error) error {
+	err := checkAndSend(ctx, job, fetch, send)
+	var transient *share.RetryableError
+	if !errors.As(err, &transient) || ctx.Err() != nil {
+		return err
+	}
+	if err := wait(ctx, transient.Delay); err != nil {
+		return err
+	}
+	return checkAndSend(ctx, job, fetch, send)
+}
+
+func waitForShareRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func main() {
 	token, key, guild, logChannel := os.Getenv("DISCORD_TOKEN"), os.Getenv("GOOGLE_API_KEY"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_LOG_CHANNEL_ID")
 	channels := map[string]bool{}
@@ -187,7 +212,7 @@ func main() {
 					fetch := func(c context.Context, channel, id string) (*discordgo.Message, error) {
 						return s.ChannelMessage(channel, id, discordgo.WithContext(c))
 					}
-					if err := checkAndSend(ctx, job, fetch, bridge.Send); err != nil {
+					if err := checkAndSendWithRetry(ctx, job, fetch, bridge.Send, waitForShareRetry); err != nil {
 						slog.Warn("community share skipped or failed")
 					}
 				}
