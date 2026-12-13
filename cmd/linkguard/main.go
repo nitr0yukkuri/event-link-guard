@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"event-link-guard/internal/guard"
-	"event-link-guard/internal/spam"
 	"event-link-guard/internal/share"
+	"event-link-guard/internal/spam"
 	"fmt"
 	"github.com/bwmarrin/discordgo"
 	"log/slog"
@@ -20,6 +22,33 @@ type job struct{ channel, id string }
 type spamJob struct {
 	channel, id, user string
 	result            spam.Result
+}
+
+// shareJob stores only the URL to forward and the minimum transient evidence
+// needed to check the source message. It does not retain the message body.
+type shareJob struct {
+	payload             share.Payload
+	messageID, authorID string
+	contentHash         [32]byte
+}
+
+func unchangedShareMessage(job shareJob, current *discordgo.Message) bool {
+	return current != nil && current.Author != nil && job.messageID != "" && job.authorID != "" &&
+		current.ID == job.messageID && current.ChannelID == job.payload.ChannelID &&
+		current.Author.ID == job.authorID && !current.Author.Bot && current.WebhookID == "" &&
+		sha256.Sum256([]byte(current.Content)) == job.contentHash
+}
+
+// checkAndSend is deliberately bounded and never sends after a failed check.
+func checkAndSend(ctx context.Context, job shareJob, fetch func(context.Context, string, string) (*discordgo.Message, error), send func(context.Context, share.Payload) error) error {
+	verifyCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	current, err := fetch(verifyCtx, job.payload.ChannelID, job.messageID)
+	verifyErr := verifyCtx.Err()
+	cancel()
+	if err != nil || verifyErr != nil || ctx.Err() != nil || !unchangedShareMessage(job, current) {
+		return errors.New("share message changed or unavailable")
+	}
+	return send(ctx, job.payload)
 }
 
 func main() {
@@ -54,7 +83,7 @@ func main() {
 		os.Exit(1)
 	}
 	var bridge *share.Bridge
-	shareJobs := make(chan share.Payload, 64)
+	shareJobs := make(chan shareJob, 64)
 	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
 		if os.Getenv("ACK_COMMUNITY_WEB_SHARING") != "true" {
 			slog.Error("review community web sharing notice before enabling")
@@ -154,9 +183,12 @@ func main() {
 				select {
 				case <-ctx.Done():
 					return
-				case p := <-shareJobs:
-					if err := bridge.Send(ctx, p); err != nil {
-						slog.Warn("community share failed")
+				case job := <-shareJobs:
+					fetch := func(c context.Context, channel, id string) (*discordgo.Message, error) {
+						return s.ChannelMessage(channel, id, discordgo.WithContext(c))
+					}
+					if err := checkAndSend(ctx, job, fetch, bridge.Send); err != nil {
+						slog.Warn("community share skipped or failed")
 					}
 				}
 			}
@@ -188,9 +220,10 @@ func main() {
 				if r.Verdict == guard.NoMatch {
 					if bridge != nil {
 						for _, p := range bridge.Candidates(guild, j.channel, m.Content) {
+							item := shareJob{payload: p, messageID: j.id, authorID: m.Author.ID, contentHash: sha256.Sum256([]byte(m.Content))}
 							select {
 							case <-ctx.Done():
-							case shareJobs <- p:
+							case shareJobs <- item:
 							default:
 								slog.Warn("community share queue full")
 							}
