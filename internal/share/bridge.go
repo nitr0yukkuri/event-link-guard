@@ -76,9 +76,9 @@ type RetryableError struct{ Delay time.Duration }
 
 func (e *RetryableError) Error() string { return "share temporarily unavailable" }
 
-// retryDelay declines a retry when the server requests too long a delay.
+// RetryDelay declines a retry when the server requests too long a delay.
 // An absent Retry-After on 429 is not enough information to retry safely.
-func retryDelay(status int, raw string, now time.Time) (time.Duration, bool) {
+func RetryDelay(status int, raw string, now time.Time) (time.Duration, bool) {
 	const fallback = time.Second
 	const maxDelay = 2 * time.Second
 	raw = strings.TrimSpace(raw)
@@ -139,7 +139,7 @@ func (b *Bridge) Send(ctx context.Context, p Payload) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && resp.StatusCode <= 599 {
-			if delay, ok := retryDelay(resp.StatusCode, resp.Header.Get("Retry-After"), time.Now()); ok {
+			if delay, ok := RetryDelay(resp.StatusCode, resp.Header.Get("Retry-After"), time.Now()); ok {
 				return &RetryableError{Delay: delay}
 			}
 		}

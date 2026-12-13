@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/bwmarrin/discordgo"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -45,10 +46,50 @@ func checkAndSend(ctx context.Context, job shareJob, fetch func(context.Context,
 	current, err := fetch(verifyCtx, job.payload.ChannelID, job.messageID)
 	verifyErr := verifyCtx.Err()
 	cancel()
-	if err != nil || verifyErr != nil || ctx.Err() != nil || !unchangedShareMessage(job, current) {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if verifyErr != nil || err != nil {
+		if verifyErr == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+			return &share.RetryableError{Delay: time.Second}
+		}
+		var rate *discordgo.RateLimitError
+		if errors.As(err, &rate) && rate != nil && rate.RateLimit != nil && rate.TooManyRequests != nil {
+			delay := rate.RetryAfter
+			if delay >= 0 && delay <= 2*time.Second {
+				if delay < time.Second {
+					delay = time.Second
+				}
+				return &share.RetryableError{Delay: delay}
+			}
+			return errors.New("share message unavailable")
+		}
+		var rest *discordgo.RESTError
+		if errors.As(err, &rest) && rest != nil && rest.Response != nil {
+			if rest.Response.StatusCode >= 500 && rest.Response.StatusCode <= 599 {
+				if delay, ok := share.RetryDelay(rest.Response.StatusCode, rest.Response.Header.Get("Retry-After"), time.Now()); ok {
+					return &share.RetryableError{Delay: delay}
+				}
+			}
+			return errors.New("share message unavailable")
+		}
+		var network net.Error
+		if errors.As(err, &network) && !errors.Is(err, context.Canceled) {
+			return &share.RetryableError{Delay: time.Second}
+		}
+		return errors.New("share message unavailable")
+	}
+	if !unchangedShareMessage(job, current) {
 		return errors.New("share message changed or unavailable")
 	}
 	return send(ctx, job.payload)
+}
+
+// Disable DiscordGo's automatic 429 sleep for this verification. Its default
+// sleep ignores cancellation; the caller applies its own bounded retry policy.
+// The SDK's rate-limit bucket lock can still wait independently of context.
+func fetchShareMessage(ctx context.Context, session *discordgo.Session, channel, id string) (*discordgo.Message, error) {
+	return session.ChannelMessage(channel, id, discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false))
 }
 
 // Retry at most once, checking the original Discord message on every attempt.
@@ -210,7 +251,7 @@ func main() {
 					return
 				case job := <-shareJobs:
 					fetch := func(c context.Context, channel, id string) (*discordgo.Message, error) {
-						return s.ChannelMessage(channel, id, discordgo.WithContext(c))
+						return fetchShareMessage(c, s, channel, id)
 					}
 					if err := checkAndSendWithRetry(ctx, job, fetch, bridge.Send, waitForShareRetry); err != nil {
 						slog.Warn("community share skipped or failed")
