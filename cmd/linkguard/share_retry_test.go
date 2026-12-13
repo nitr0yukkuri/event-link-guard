@@ -105,6 +105,7 @@ func TestRetryQueueIsBoundedOrdersAndCancels(t *testing.T) {
 			if got.messageID != expected || !got.retried {
 				t.Fatalf("expected %s, got %+v", expected, got)
 			}
+			q.completedRetry(ctx)
 		case <-time.After(2 * time.Second):
 			t.Fatal("retry was not dispatched")
 		}
@@ -138,5 +139,43 @@ func TestRetryQueueCapacityUnderConcurrentEnqueue(t *testing.T) {
 	}
 	if accepted != capacity || len(q.slots) != capacity || len(q.pending) != capacity {
 		t.Fatalf("accepted=%d slots=%d pending=%d", accepted, len(q.slots), len(q.pending))
+	}
+}
+
+func TestRetryWaitsForCompletionBeforeDispatchingAnother(t *testing.T) {
+	q := newShareRetryQueue(2, 10*time.Millisecond)
+	if !q.schedule(context.Background(), shareJob{messageID: "first"}, time.Millisecond) || !q.schedule(context.Background(), shareJob{messageID: "second"}, time.Millisecond) {
+		t.Fatal("schedule failed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan shareJob, 2)
+	done := make(chan struct{})
+	go func() { defer close(done); q.run(ctx, out) }()
+	select {
+	case <-out:
+	case <-time.After(time.Second):
+		t.Fatal("first retry missing")
+	}
+	select {
+	case <-out:
+		t.Fatal("second retry dispatched before first completed")
+	case <-time.After(25 * time.Millisecond):
+	}
+	if len(q.slots) != 2 {
+		t.Fatalf("in-flight retry lost its slot: %d", len(q.slots))
+	}
+	q.completedRetry(ctx)
+	select {
+	case <-out:
+	case <-time.After(time.Second):
+		t.Fatal("second retry missing after completion")
+	}
+	q.completedRetry(ctx)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("scheduler failed to stop")
 	}
 }

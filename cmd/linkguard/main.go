@@ -278,6 +278,9 @@ func main() {
 						return fetchShareMessage(c, s, channel, id)
 					}
 					err := deliverShareJob(ctx, job, fetch, bridge.Send, waitForShareRetry, retries)
+					if job.retried {
+						retries.completedRetry(ctx)
+					}
 					if errors.Is(err, errShareRetryQueueFull) {
 						slog.Warn("community share retry queue full")
 					} else if err != nil && !errors.Is(err, errShareRetryScheduled) {
