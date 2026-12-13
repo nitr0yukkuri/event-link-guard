@@ -28,4 +28,4 @@ services:
       - key: SPAM_ENFORCE
         value: "false"
       - key: INTERNSHIP_AD_ENFORCE
-        value: "true"
+        value: "false"

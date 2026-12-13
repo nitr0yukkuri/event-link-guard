@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"event-link-guard/internal/spam"
+	"testing"
+)
 
 func setValidEnvironment(t *testing.T) {
 	t.Helper()
@@ -21,14 +24,17 @@ func setValidEnvironment(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultsInternshipDeletionOn(t *testing.T) {
+func TestLoadDefaultsInternshipDeletionOff(t *testing.T) {
 	setValidEnvironment(t)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Policy.EnforceInternshipAd {
-		t.Fatal("internship deletion should default to enabled")
+	if c.Policy.EnforceInternshipAd {
+		t.Fatal("internship deletion must default to disabled")
+	}
+	if c.Policy.Spam(spam.Result{Reason: spam.InternshipAd, Alert: true}).Delete {
+		t.Fatal("default policy deletes a matched message")
 	}
 	if !c.Scope.URLChannels["789"] || !c.Scope.SpamChannels["789"] {
 		t.Fatalf("expected URL and spam channels to default from DISCORD_CHANNEL_IDS: %+v", c.Scope)
@@ -49,7 +55,23 @@ func TestLoadInternshipOnlyWithoutURLSharing(t *testing.T) {
 	if len(c.Scope.URLChannels) != 0 || !c.Scope.SpamChannels["789"] {
 		t.Fatalf("unexpected channel scope: %+v", c.Scope)
 	}
+	if c.Policy.EnforceInternshipAd {
+		t.Fatal("internship deletion must default to disabled")
+	}
+}
+
+func TestInternshipDeletionRequiresExplicitOptIn(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("INTERNSHIP_AD_ENFORCE", "true")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !c.Policy.EnforceInternshipAd {
-		t.Fatal("internship deletion should default to enabled")
+		t.Fatal("explicit opt-in was ignored")
+	}
+	t.Setenv("INTERNSHIP_AD_ENFORCE", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid flag accepted")
 	}
 }

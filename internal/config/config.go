@@ -98,7 +98,7 @@ func Load() (Config, error) {
 	if c.Policy.EnforceSpam, err = boolean("SPAM_ENFORCE"); err != nil {
 		return Config{}, err
 	}
-	if c.Policy.EnforceInternshipAd, err = booleanDefault("INTERNSHIP_AD_ENFORCE", true); err != nil {
+	if c.Policy.EnforceInternshipAd, err = booleanDefault("INTERNSHIP_AD_ENFORCE", false); err != nil {
 		return Config{}, err
 	}
 	return c, nil

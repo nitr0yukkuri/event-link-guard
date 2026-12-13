@@ -47,6 +47,6 @@ export function loadConfig(env) {
 		spamChannels,
 		enforceURL: parseBoolean(env, "ENFORCE", false),
 		enforceSpam: parseBoolean(env, "SPAM_ENFORCE", false),
-		enforceInternshipAd: parseBoolean(env, "INTERNSHIP_AD_ENFORCE", true),
+		enforceInternshipAd: parseBoolean(env, "INTERNSHIP_AD_ENFORCE", false),
 	};
 }
