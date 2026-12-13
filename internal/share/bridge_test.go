@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transport func(*http.Request) (*http.Response, error)
@@ -59,7 +60,7 @@ func TestRetryClassification(t *testing.T) {
 		retry      bool
 	}{
 		{200, "", false}, {401, "", false}, {403, "", false}, {429, "", false},
-		{429, "1", true}, {429, "60", false}, {429, "invalid", false},
+		{429, "1", true}, {429, "60", true}, {429, "61", false}, {429, "invalid", false},
 		{503, "", true}, {503, "2", true}, {503, "60", false}, {400, "", false},
 	} {
 		b, err := New("https://share.example.net/share", token, guild, channel, map[string]bool{channel: true})
@@ -73,6 +74,9 @@ func TestRetryClassification(t *testing.T) {
 		var retry *RetryableError
 		if errors.As(err, &retry) != tc.retry {
 			t.Fatalf("status=%d retry-after=%q err=%v", tc.status, tc.retryAfter, err)
+		}
+		if tc.status == 429 && tc.retryAfter == "60" && (retry == nil || retry.Delay != 60*time.Second) {
+			t.Fatalf("60-second advice was not preserved: %v", err)
 		}
 	}
 }

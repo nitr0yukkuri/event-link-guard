@@ -31,6 +31,7 @@ type shareJob struct {
 	payload             share.Payload
 	messageID, authorID string
 	contentHash         [32]byte
+	retried             bool
 }
 
 func unchangedShareMessage(job shareJob, current *discordgo.Message) bool {
@@ -92,6 +93,9 @@ func fetchShareMessage(ctx context.Context, session *discordgo.Session, channel,
 	return session.ChannelMessage(channel, id, discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false))
 }
 
+var errShareRetryScheduled = errors.New("share retry scheduled")
+var errShareRetryQueueFull = errors.New("share retry queue full")
+
 // Retry at most once, checking the original Discord message on every attempt.
 // The in-memory queue remains best-effort; restarts and a full queue lose work.
 func checkAndSendWithRetry(ctx context.Context, job shareJob, fetch func(context.Context, string, string) (*discordgo.Message, error), send func(context.Context, share.Payload) error, wait func(context.Context, time.Duration) error) error {
@@ -104,6 +108,23 @@ func checkAndSendWithRetry(ctx context.Context, job shareJob, fetch func(context
 		return err
 	}
 	return checkAndSend(ctx, job, fetch, send)
+}
+
+// deliverShareJob retries each share at most once. Longer waits are handed to
+// the bounded scheduler so the sender can continue processing new messages.
+func deliverShareJob(ctx context.Context, job shareJob, fetch func(context.Context, string, string) (*discordgo.Message, error), send func(context.Context, share.Payload) error, wait func(context.Context, time.Duration) error, retries *shareRetryQueue) error {
+	if job.retried {
+		return checkAndSend(ctx, job, fetch, send)
+	}
+	return checkAndSendWithRetry(ctx, job, fetch, send, func(c context.Context, delay time.Duration) error {
+		if delay <= 2*time.Second {
+			return wait(c, delay)
+		}
+		if retries.schedule(c, job, delay) {
+			return errShareRetryScheduled
+		}
+		return errShareRetryQueueFull
+	})
 }
 
 func waitForShareRetry(ctx context.Context, delay time.Duration) error {
@@ -242,6 +263,9 @@ func main() {
 	}()
 	// Community sharing is independent of moderation. Never block the URL worker.
 	if bridge != nil {
+		retries := newShareRetryQueue(64, 2*time.Second)
+		wg.Add(1)
+		go func() { defer wg.Done(); retries.run(ctx, shareJobs) }()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -253,7 +277,13 @@ func main() {
 					fetch := func(c context.Context, channel, id string) (*discordgo.Message, error) {
 						return fetchShareMessage(c, s, channel, id)
 					}
-					if err := checkAndSendWithRetry(ctx, job, fetch, bridge.Send, waitForShareRetry); err != nil {
+					err := deliverShareJob(ctx, job, fetch, bridge.Send, waitForShareRetry, retries)
+					if job.retried {
+						retries.completedRetry(ctx)
+					}
+					if errors.Is(err, errShareRetryQueueFull) {
+						slog.Warn("community share retry queue full")
+					} else if err != nil && !errors.Is(err, errShareRetryScheduled) {
 						slog.Warn("community share skipped or failed")
 					}
 				}
