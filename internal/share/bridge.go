@@ -80,7 +80,10 @@ func (e *RetryableError) Error() string { return "share temporarily unavailable"
 // An absent Retry-After on 429 is not enough information to retry safely.
 func RetryDelay(status int, raw string, now time.Time) (time.Duration, bool) {
 	const fallback = time.Second
-	const maxDelay = 2 * time.Second
+	maxDelay := 2 * time.Second
+	if status == http.StatusTooManyRequests {
+		maxDelay = 60 * time.Second
+	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return fallback, status != http.StatusTooManyRequests
