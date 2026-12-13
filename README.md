@@ -74,3 +74,13 @@ Example member notice (Japanese):
 ## License
 
 MIT
+
+## Build security
+
+Build with Go 1.26.12 or newer, as required by `go.mod`; the Go toolchain and
+the pinned module checksums are part of the release inputs. Run `go test ./...`,
+`go vet ./...` and `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`
+before releasing. The vulnerability check reads the current Go vulnerability
+database and may change as advisories are published or withdrawn. CI uses a
+stable Go release; verify the version used to build a deployed binary separately.
+Updating the repository does not rebuild or deploy a running bot.
