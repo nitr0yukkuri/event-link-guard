@@ -289,11 +289,14 @@ export class BotRuntime extends DurableObject<Env> {
 		const delay = this.reconnectDelay ?? Math.min(60_000, 1_000 * 2 ** Math.min(this.reconnectAttempts++, 6)) + Math.floor(Math.random() * 1_000);
 		this.reconnectDelay = undefined;
 		if (code === 4004 || code === 4014) console.error("discord rejected bot authentication or privileged intents");
-		this.scheduleReconnect(delay);
+		const needsFreshSession = code === 4003 || code === 4007 || code === 4009;
+		if (needsFreshSession) console.warn("discord gateway session is invalid; starting a new session");
+		this.scheduleReconnect(delay, needsFreshSession);
 	}
 
-	private scheduleReconnect(delay: number): void {
+	private scheduleReconnect(delay: number, clearSession = false): void {
 		this.ctx.waitUntil((async () => {
+			if (clearSession) await this.clearSession();
 			const next = Date.now() + delay;
 			const current = await this.ctx.storage.getAlarm();
 			if (current === null || next < current) await this.ctx.storage.setAlarm(next);
