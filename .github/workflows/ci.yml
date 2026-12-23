@@ -6,12 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  go:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
@@ -19,5 +19,18 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./cmd/linkguard
-      - name: Build container image
-        run: docker build --tag event-link-guard:ci .
+  cloudflare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npx wrangler deploy --dry-run --outdir=.wrangler-output
+

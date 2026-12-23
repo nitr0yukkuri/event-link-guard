@@ -2,7 +2,7 @@
 
 A lightweight Discord security bot written in Go for event-sharing communities. Focused on malicious URLs and message spam.
 
-**v0.2 — experimental MVP. Monitor-only by default. Not yet validated against a live Discord server or Google API.**
+**Experimental MVP. The Cloudflare runtime is monitor-only by default and has not been validated against a live Discord server or Google API.**
 
 ## Features
 
@@ -42,7 +42,7 @@ go test -race ./...
 go run ./cmd/linkguard
 ```
 
-Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed.
+Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The Go command does not load `.env` automatically. Never commit credentials. The Go command requires a continuously running host; the Cloudflare deployment is in `cloudflare/`.
 
 ## Privacy and limitations
 
@@ -72,19 +72,17 @@ Example member notice (Japanese):
 
 > 公開イベント共有チャンネルでは、フィッシング等の対策として投稿された公開URLをGoogle Safe Browsingに照会する場合があります。Googleは送信情報を利用し、第三者と共有する場合があります。個人情報・限定公開リンク・認証トークンを含むURLは投稿しないでください。検知の正確性・網羅性は保証されません。危険な可能性のあるリンクは管理者確認や削除の対象になる場合があります。Advisory provided by Google: https://developers.google.com/safe-browsing/v4/advisory
 
-## Always-on hosting with Fly.io
+## Cloudflare Workers + Durable Objects
 
-The bot keeps an outbound Discord Gateway connection and does not serve HTTP. `fly.toml.example` starts one always-on Machine in Tokyo, configures no public service, and asks Fly to restart the process after exits. Copy it to `fly.toml`, confirm the app name is available, create the app, then configure its required secrets and IDs before the first deploy; otherwise the bot exits on startup. Fly's current published example for a 256 MB shared CPU Machine is USD $2.19 per 30 days in its lowest-priced regions, before outbound traffic; NRT pricing is region-specific and may be higher. The example starts with enforcement and community sharing disabled.
+The deployment target is `cloudflare/`. A scheduled Worker starts one Durable Object, which maintains the Discord Gateway connection, processes new messages and edits, and reconnects or resumes after disconnections. The Worker has no public route. The Cloudflare implementation preserves URL inspection, spam detection, optional moderation actions, and the opt-in community event bridge.
 
-This deploys the full existing Link Guard, not a share-only process. All `DISCORD_CHANNEL_IDS` are still checked with Google Safe Browsing and the in-memory spam detector; automatic deletion stays off in this template, though configured spam alerts may be sent to the log channel.
+Durable Object outbound WebSockets cannot hibernate. A recurring timer keeps the Gateway client active, so the account's Durable Object duration allowance is used continuously. The estimated one-instance usage is close to the Free plan's daily allowance; review Cloudflare usage and configure a spending limit if using a Paid account. See [Cloudflare Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) and the [deployment instructions](cloudflare/README.md).
 
-Store `DISCORD_TOKEN` and `GOOGLE_API_KEY` as Fly secrets. Add the required guild/channel/log IDs there too. The existing bot refuses to start unless `ACK_URL_SHARING=true`, so publish the existing Safe Browsing notice before setting it. Keep `COMMUNITY_SHARE_ENABLED=false` until the community ingress, target channel IDs, source rules and member notice are ready. Never put credentials in `fly.toml` or Git.
-
-`Dockerfile` builds a static Linux binary and runs it as a non-root user. No public service or port is configured, and the bot needs no persistent volume.
+Deletion and community sharing are disabled by default. Before deployment, configure the bot token, Google Safe Browsing key, server and channel IDs, and acknowledge the published member notice. For community sharing, separately configure the ingress URL and token and publish its notice. Do not commit credentials. The Cloudflare deployment has not yet been configured or validated against a live Discord server.
 
 ## Verification
 
-- `go test ./...`, `go vet ./...`, `go build ./cmd/linkguard`, and GitHub Actions `go test -race ./...` passed.
+- GitHub Actions runs the existing Go checks and TypeScript typechecking for the Cloudflare Worker.
 - Live Discord Gateway integration and live Google API requests remain unverified.
 - Before production: integration tests, URL fuzz tests, dependency security review, load tests, privacy-preserving threat lookup and alert aggregation.
 

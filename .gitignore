@@ -2,3 +2,8 @@
 .env.*
 !.env.example
 linkguard
+cloudflare/.dev.vars*
+cloudflare/node_modules/
+cloudflare/.wrangler/
+cloudflare/.wrangler-output/
+
