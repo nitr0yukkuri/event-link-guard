@@ -28,7 +28,7 @@ interface GatewayHello {
 	heartbeat_interval?: number;
 }
 
-const GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
+const GATEWAY_API_VERSION = "10";
 const INTENTS_GUILD_MESSAGES = 1 << 9;
 const INTENTS_MESSAGE_CONTENT = 1 << 15;
 const HEARTBEAT_ACK_DEADLINE_FACTOR = 1.5;
@@ -37,6 +37,14 @@ const KEEPALIVE_MS = 10 * 60_000;
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function gatewayConnectURL(base: string): string {
+	const url = new URL(base);
+	if (url.protocol !== "wss:") throw new Error("invalid Discord Gateway URL");
+	url.searchParams.set("v", GATEWAY_API_VERSION);
+	url.searchParams.set("encoding", "json");
+	return url.toString();
 }
 
 export class BotRuntime extends DurableObject<Env> {
@@ -96,7 +104,8 @@ export class BotRuntime extends DurableObject<Env> {
 			this.sequence = await this.ctx.storage.get<number>("gateway:sequence") ?? null;
 			this.sessionId = await this.ctx.storage.get<string>("gateway:session") ?? "";
 			this.resumeURL = await this.ctx.storage.get<string>("gateway:resume_url") ?? "";
-			const endpoint = this.sessionId && this.resumeURL ? this.resumeURL : GATEWAY_URL;
+			const base = this.sessionId && this.resumeURL ? this.resumeURL : await this.getInitialGatewayURL();
+			const endpoint = gatewayConnectURL(base);
 			const socket = new WebSocket(endpoint);
 			this.socket = socket;
 			this.connectionTimeout = setTimeout(() => {
@@ -121,6 +130,17 @@ export class BotRuntime extends DurableObject<Env> {
 		} finally {
 			this.connecting = false;
 		}
+	}
+
+	private async getInitialGatewayURL(): Promise<string> {
+		const stored = await this.ctx.storage.get<string>("gateway:initial_url");
+		if (stored) return stored;
+		const response = await this.discordRequest("/gateway/bot");
+		if (!response.ok) throw new Error("Discord Gateway URL request failed");
+		const data = await response.json() as { url?: string };
+		if (!data.url) throw new Error("Discord Gateway URL is missing");
+		await this.ctx.storage.put("gateway:initial_url", data.url);
+		return data.url;
 	}
 
 	private async handleGatewayMessage(socket: WebSocket, raw: string | ArrayBuffer | Blob): Promise<void> {
@@ -163,7 +183,7 @@ export class BotRuntime extends DurableObject<Env> {
 				return;
 			}
 			case 1:
-				this.send(socket, { op: 1, d: this.sequence });
+				this.heartbeat(socket, true);
 				return;
 			case 7:
 				this.reconnectDelay = 1_000 + Math.floor(Math.random() * 2_000);
@@ -202,9 +222,13 @@ export class BotRuntime extends DurableObject<Env> {
 		}, jitter);
 	}
 
-	private heartbeat(socket: WebSocket): void {
+	private heartbeat(socket: WebSocket, requested = false): void {
 		if (socket !== this.socket || socket.readyState !== WebSocket.OPEN) return;
 		if (this.heartbeatPending) {
+			if (requested) {
+				this.send(socket, { op: 1, d: this.sequence });
+				return;
+			}
 			try { socket.close(4000, "discord heartbeat acknowledgement missed"); } catch { /* already closed */ }
 			return;
 		}
