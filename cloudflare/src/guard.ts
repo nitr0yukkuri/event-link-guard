@@ -117,7 +117,7 @@ export class GoogleSafeBrowsing {
 				threats?: Array<{ url?: string; threatTypes?: string[] }>;
 				cacheDuration?: string;
 			};
-			const duration = /^(\\d+(?:\\.\\d+)?)s$/.exec(data.cacheDuration ?? "");
+			const duration = /^(\d+(?:\.\d+)?)s$/.exec(data.cacheDuration ?? "");
 			if (!duration || !Number.isFinite(Number(duration[1])) || (data.threats ?? []).some((threat) => !threat.url || !threat.threatTypes?.length)) return "UNKNOWN";
 
 			const verdict: Verdict = data.threats?.length ? "THREAT_MATCH" : "NO_MATCH";
