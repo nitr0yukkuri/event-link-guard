@@ -84,6 +84,7 @@ export class GoogleSafeBrowsing {
 			const endpoint = new URL("https://safebrowsing.googleapis.com/v5/urls:search");
 			endpoint.searchParams.set("key", this.key);
 			endpoint.searchParams.set("urls", raw);
+			endpoint.searchParams.set("alt", "json");
 			const response = await fetch(endpoint, { signal: AbortSignal.timeout(5_000), redirect: "manual" });
 			if (!response.ok) return "UNKNOWN";
 			const text = await readTextLimited(response, 1 << 20);
