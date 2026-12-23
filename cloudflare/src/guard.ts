@@ -93,7 +93,7 @@ export class GoogleSafeBrowsing {
 				cacheDuration?: string;
 			};
 			const duration = /^(\d+(?:\.\d+)?)s$/.exec(data.cacheDuration ?? "");
-			if (!duration || (data.threats ?? []).some((threat) => !threat.url || !threat.threatTypes?.length)) return "UNKNOWN";
+			if (!duration || !Number.isFinite(Number(duration[1])) || (data.threats ?? []).some((threat) => !threat.url || !threat.threatTypes?.length)) return "UNKNOWN";
 			const verdict: Verdict = data.threats?.length ? "THREAT_MATCH" : "NO_MATCH";
 			const checked = Date.now();
 			for (const [hash, entry] of this.cache) if (checked >= entry.expires) this.cache.delete(hash);
