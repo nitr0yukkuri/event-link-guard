@@ -1,0 +1,6 @@
+.git
+.scratch
+.env
+.env.*
+*.exe
+coverage.out

@@ -72,10 +72,20 @@ Example member notice (Japanese):
 
 > 公開イベント共有チャンネルでは、フィッシング等の対策として投稿された公開URLをGoogle Safe Browsingに照会する場合があります。Googleは送信情報を利用し、第三者と共有する場合があります。個人情報・限定公開リンク・認証トークンを含むURLは投稿しないでください。検知の正確性・網羅性は保証されません。危険な可能性のあるリンクは管理者確認や削除の対象になる場合があります。Advisory provided by Google: https://developers.google.com/safe-browsing/v4/advisory
 
+## Always-on hosting with Fly.io
+
+The bot keeps an outbound Discord Gateway connection and does not serve HTTP. `fly.toml.example` starts one always-on Machine in Tokyo, configures no public service, and asks Fly to restart the process after exits. Copy it to `fly.toml`, confirm the app name is available, then create the app and deploy with Fly CLI. Fly's current published example for a 256 MB shared CPU Machine is USD $2.19 per 30 days in its lowest-priced regions, before outbound traffic; NRT pricing is region-specific and may be higher. The example starts with enforcement and community sharing disabled.
+
+This deploys the full existing Link Guard, not a share-only process. All `DISCORD_CHANNEL_IDS` are still checked with Google Safe Browsing and the in-memory spam detector; automatic deletion stays off in this template, though configured spam alerts may be sent to the log channel.
+
+Store `DISCORD_TOKEN` and `GOOGLE_API_KEY` as Fly secrets. Add the required guild/channel/log IDs there too. The existing bot refuses to start unless `ACK_URL_SHARING=true`, so publish the existing Safe Browsing notice before setting it. Keep `COMMUNITY_SHARE_ENABLED=false` until the community ingress, target channel IDs, source rules and member notice are ready. Never put credentials in `fly.toml` or Git.
+
+`Dockerfile` builds a static Linux binary and runs it as a non-root user. No public service or port is configured, and the bot needs no persistent volume.
+
 ## Verification
 
-- Local URL inspection and spam detector unit tests, race detector and go vet passed for internal packages.
-- Full application build, live Gateway integration and live Google API requests remain unverified. go.sum has not yet been generated in the restricted development environment.
+- `go test ./...`, `go vet ./...`, `go build ./cmd/linkguard`, and GitHub Actions `go test -race ./...` passed.
+- Live Discord Gateway integration and live Google API requests remain unverified.
 - Before production: integration tests, URL fuzz tests, dependency security review, load tests, privacy-preserving threat lookup and alert aggregation.
 
 ## References
