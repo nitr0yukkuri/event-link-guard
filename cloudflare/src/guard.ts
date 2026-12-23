@@ -20,7 +20,7 @@ export function extractURLs(content: string): string[] {
 	const result: string[] = [];
 	const seen = new Set<string>();
 	for (let raw of found) {
-		raw = raw.replace(/[、。！？.,!;]}]+$/u, "");
+		raw = raw.replace(/[、。！？.,!;}\]]+$/u, "");
 		while (raw.endsWith(")") && (raw.match(/\(/g)?.length ?? 0) < (raw.match(/\)/g)?.length ?? 0)) {
 			raw = raw.slice(0, -1);
 		}
