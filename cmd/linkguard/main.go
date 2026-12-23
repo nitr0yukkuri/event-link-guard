@@ -2,17 +2,20 @@ package main
 
 import (
 	"context"
-	"event-link-guard/internal/guard"
-	"event-link-guard/internal/spam"
 	"fmt"
-	"github.com/bwmarrin/discordgo"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"event-link-guard/internal/communityshare"
+	"event-link-guard/internal/guard"
+	"event-link-guard/internal/spam"
+	"github.com/bwmarrin/discordgo"
 )
 
 type job struct{ channel, id string }
@@ -20,6 +23,7 @@ type spamJob struct {
 	channel, id, user string
 	result            spam.Result
 }
+type shareJob struct{ channel, url string }
 
 func main() {
 	token, key, guild, logChannel := os.Getenv("DISCORD_TOKEN"), os.Getenv("GOOGLE_API_KEY"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_LOG_CHANNEL_ID")
@@ -52,8 +56,41 @@ func main() {
 		slog.Error("invalid spam channel config")
 		os.Exit(1)
 	}
+	shareChannels := map[string]bool{}
+	for _, v := range strings.Split(os.Getenv("COMMUNITY_SHARE_CHANNEL_IDS"), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			shareChannels[v] = true
+		}
+	}
+	var shareClient *communityshare.Client
+	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
+		if os.Getenv("ACK_COMMUNITY_SHARING") != "true" {
+			slog.Error("review the community sharing notice before enabling the bridge")
+			os.Exit(1)
+		}
+		channelIDs := make([]string, 0, len(shareChannels))
+		for channel := range shareChannels {
+			if !channels[channel] || channel == logChannel {
+				slog.Error("community share channels must be monitored channels, not the log channel")
+				os.Exit(1)
+			}
+			channelIDs = append(channelIDs, channel)
+		}
+		var err error
+		shareClient, err = communityshare.New(
+			os.Getenv("COMMUNITY_SHARE_URL"),
+			os.Getenv("COMMUNITY_SHARE_TOKEN"),
+			guild,
+			channelIDs,
+		)
+		if err != nil {
+			slog.Error("community share config invalid", "error", err)
+			os.Exit(1)
+		}
+	}
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
+	shareJobs := make(chan shareJob, 128)
 	s, err := discordgo.New("Bot " + token)
 	if err != nil {
 		slog.Error("discord setup failed")
@@ -76,6 +113,44 @@ func main() {
 			slog.Warn("queue full; message not inspected", "channel", c, "message", id)
 		}
 	}
+	enqueueCommunityShare := func(e *discordgo.MessageCreate) {
+		if shareClient == nil ||
+			e.Message == nil ||
+			e.GuildID != guild ||
+			!shareChannels[e.ChannelID] ||
+			e.Author == nil ||
+			e.Author.Bot ||
+			e.Author.System ||
+			e.WebhookID != "" ||
+			e.Type != discordgo.MessageTypeDefault {
+			return
+		}
+		urls := guard.Extract(e.Content)
+		if len(urls) == 0 {
+			return
+		}
+		if len(urls) > 5 {
+			slog.Warn("community share message exceeded URL limit")
+			return
+		}
+		for _, raw := range urls {
+			if _, ok := guard.PublicURL(raw); !ok {
+				continue
+			}
+			u, err := url.Parse(raw)
+			if err != nil || !strings.EqualFold(u.Scheme, "https") {
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case shareJobs <- shareJob{e.ChannelID, raw}:
+			default:
+				slog.Warn("community share queue full")
+				return
+			}
+		}
+	}
 	s.AddHandler(func(_ *discordgo.Session, e *discordgo.MessageCreate) {
 		if e.Message != nil {
 			if e.GuildID == guild && spamChannels[e.ChannelID] && e.Author != nil && !e.Author.Bot && e.WebhookID == "" {
@@ -95,6 +170,7 @@ func main() {
 					}
 				}
 			}
+			enqueueCommunityShare(e)
 			enqueue(e.GuildID, e.ChannelID, e.ID)
 		}
 	})
@@ -130,6 +206,25 @@ func main() {
 			}
 		}
 	}()
+	if shareClient != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case j := <-shareJobs:
+					c, done := context.WithTimeout(ctx, 6*time.Second)
+					err := shareClient.Share(c, j.channel, j.url)
+					done()
+					if err != nil {
+						slog.Warn("community share submission failed")
+					}
+				}
+			}
+		}()
+	}
 	// One URL worker keeps external API load bounded.
 	wg.Add(1)
 	go func() {
@@ -187,7 +282,7 @@ func main() {
 		wg.Wait()
 		os.Exit(1)
 	}
-	slog.Info("started", "enforce", enforce, "spam_enforce", spamEnforce)
+	slog.Info("started", "enforce", enforce, "spam_enforce", spamEnforce, "community_share", shareClient != nil)
 	<-ctx.Done()
 	_ = s.Close()
 	wg.Wait()

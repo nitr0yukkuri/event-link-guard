@@ -54,6 +54,20 @@ Spam detection hashes normalized text and URL keys in memory; hashes are not an 
 
 Explicit HTTP(S) extraction does not reproduce Discord's renderer. Bare domains, Unicode hosts, shortener targets, some Markdown, coordinated raids and unconfigured channels/threads may be missed. Bounded queues, outages, REST rate limits and restarts may cause detection or action gaps. Use Discord AutoMod and slow mode as complementary controls. No automatic ban or timeout. Start in monitor-only mode and tune thresholds before enabling deletion.
 
+## Optional community event sharing bridge
+
+The bridge is disabled by default. When explicitly enabled, it inspects only new messages in `COMMUNITY_SHARE_CHANNEL_IDS`, which must also be in `DISCORD_CHANNEL_IDS`. It skips bots, webhooks and system messages. It sends at most five explicit HTTPS URLs per message; a message with more than five URLs is skipped. Each request contains only `{guild_id, channel_id, url}` and goes to the configured HTTPS community ingress. The bridge does not send the message body, author, message ID or attachments. It does not backfill history or process edits. The ingress applies its own exact guild/channel and official-source allowlists, deduplicates URLs and creates an unpublished review candidate. A moderator must review and approve each event.
+
+The URL queue is in memory and bounded to 128 items. Queue overflow, network failure and ingress rate limits can drop a share; the bot logs only a generic failure, and the URL can be shared again. The ingress never receives a Discord user ID or message ID.
+
+The current community ingress stores a canonical URL record for deduplication and publication checks. It has a 10,000-record capacity limit and no automatic expiry; deleting or editing the Discord post does not delete that record. An operator must remove it from the community service when requested. This bridge does not configure or perform retention cleanup.
+
+Before enabling, confirm the selected channels, source rules and member notice. Set `COMMUNITY_SHARE_ENABLED=true` and `ACK_COMMUNITY_SHARING=true`, provide `COMMUNITY_SHARE_URL` as the exact HTTPS `/share` endpoint, store the 43–128 character URL-safe bearer token in the bot host's secret store, and set the allowed channel IDs. Keep the token out of Git and chat. `ACK_COMMUNITY_SHARING=true` is a deliberate startup gate; no notice is assumed from a channel name alone.
+
+Suggested notice:
+
+> このチャンネルの新着投稿に含まれる公開HTTPS URLをイベント候補の確認用として運営用サービスへ送ります。受信側は公式ホストの個別イベントページと確認できたURLだけを候補化します。投稿本文・投稿者・メッセージIDはそのサービスへ送りません。受信側は正規化したURLを重複判定と掲載確認のために保存し、現在は自動期限がありません。Discord上の投稿を削除してもURL記録は消えず、運営者への連絡で削除します。候補は運営者が公式情報を確認してから掲載します。個人情報、認証付きURL、限定公開リンクは投稿しないでください。訂正・撤回は運営者へ連絡してください。
+
 Example member notice (Japanese):
 
 > 公開イベント共有チャンネルでは、フィッシング等の対策として投稿された公開URLをGoogle Safe Browsingに照会する場合があります。Googleは送信情報を利用し、第三者と共有する場合があります。個人情報・限定公開リンク・認証トークンを含むURLは投稿しないでください。検知の正確性・網羅性は保証されません。危険な可能性のあるリンクは管理者確認や削除の対象になる場合があります。Advisory provided by Google: https://developers.google.com/safe-browsing/v4/advisory
