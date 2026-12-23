@@ -32,4 +32,5 @@ jobs:
           node-version: 24
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
+      - run: npx wrangler deploy --dry-run --outdir=.wrangler-output
 
