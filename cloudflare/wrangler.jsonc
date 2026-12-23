@@ -1,0 +1,23 @@
+{
+	"name": "event-link-guard",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-23",
+	"workers_dev": false,
+	"durable_objects": {
+		"bindings": [
+			{ "name": "BOT", "class_name": "BotRuntime" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["BotRuntime"] }
+	],
+	"triggers": {
+		"crons": ["*/5 * * * *"]
+	},
+	"vars": {
+		"ENFORCE": "false",
+		"SPAM_ENFORCE": "false",
+		"COMMUNITY_SHARE_ENABLED": "false"
+	}
+}
+

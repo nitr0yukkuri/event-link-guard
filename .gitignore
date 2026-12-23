@@ -2,3 +2,5 @@
 .env.*
 !.env.example
 linkguard
+cloudflare/.dev.vars*
+
