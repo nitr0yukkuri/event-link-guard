@@ -65,10 +65,11 @@ export class BotRuntime extends DurableObject<Env> {
 	private reconnectDelay?: number;
 	private connecting = false;
 	private urlPending = 0;
+	private urlDrainScheduled = false;
+	private readonly urlQueue: DiscordMessage[] = [];
 	private spamPending = 0;
 	private sharePending = 0;
 	private spamChain: Promise<void> = Promise.resolve();
-	private urlChain: Promise<void> = Promise.resolve();
 	private shareChain: Promise<void> = Promise.resolve();
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -272,7 +273,7 @@ export class BotRuntime extends DurableObject<Env> {
 			this.ctx.waitUntil(this.handleCreate(message));
 		} else if (packet.t === "MESSAGE_UPDATE") {
 			const message = data as unknown as DiscordMessage;
-			this.enqueueURLCheck(message, true);
+			this.enqueueURLCheck(message);
 		}
 	}
 
@@ -404,36 +405,58 @@ export class BotRuntime extends DurableObject<Env> {
 		}
 	}
 
-	private enqueueURLCheck(message: DiscordMessage, edited = false): void {
-		if (!message.id || !message.channel_id || !message.guild_id || !this.config) return;
+	private enqueueURLCheck(message: DiscordMessage): void {
+		if (!message.id || !message.channel_id || !message.guild_id || typeof message.content !== "string" || !this.config) return;
 		if (message.guild_id !== this.config.guildId || !this.config.channels.has(message.channel_id)) return;
-		if (!edited && !extractURLs(message.content ?? "").length) return;
+		if (!extractURLs(message.content).length) return;
 		if (this.urlPending >= 64) {
 			console.warn("URL inspection queue is full");
 			return;
 		}
 		this.urlPending++;
-		this.urlChain = this.urlChain.then(() => this.inspectMessage(message.channel_id!, message.id!)).catch(() => {
-			console.warn("URL inspection failed");
-		}).finally(() => {
-			this.urlPending--;
-		});
-		this.ctx.waitUntil(this.urlChain);
+		this.urlQueue.push(message);
+		this.drainURLQueue();
 	}
 
-	private async inspectMessage(channelId: string, messageId: string): Promise<void> {
+	private drainURLQueue(): void {
+		if (this.urlDrainScheduled || this.urlQueue.length === 0) return;
+		this.urlDrainScheduled = true;
+		this.ctx.waitUntil((async () => {
+			try {
+				while (this.urlQueue.length > 0) {
+					const batch = this.urlQueue.splice(0, 4);
+					await Promise.all(batch.map(async (message) => {
+						try {
+							await this.inspectMessage(message);
+						} catch {
+							console.warn("URL inspection failed");
+						} finally {
+							this.urlPending--;
+						}
+					}));
+				}
+			} finally {
+				this.urlDrainScheduled = false;
+			}
+		})());
+	}
+
+	private async inspectMessage(message: DiscordMessage): Promise<void> {
 		const config = this.config;
 		const checker = this.safeBrowsing;
-		if (!config || !checker) return;
-		const message = await this.getMessage(channelId, messageId);
-		if (!message || !message.author || message.author.bot || message.webhook_id) return;
-		const inspection = await checker.inspect(message.content ?? "");
+		const channelId = message.channel_id;
+		const messageId = message.id;
+		const content = message.content;
+		if (!config || !checker || !channelId || !messageId || typeof content !== "string") return;
+		if (!message.author || message.author.bot || message.webhook_id) return;
+
+		const inspection = await checker.inspect(content);
 		if (inspection.verdict === "NO_MATCH") return;
 		let action = "retained";
-		if (inspection.verdict === "THREAT_MATCH" && config.enforce) {
+		if (inspection.verdict === "THREAT_MATCH") {
 			const current = await this.getMessage(channelId, messageId);
-			if (!current || current.content !== message.content) action = "changed_or_unavailable";
-			else action = await this.deleteMessage(channelId, messageId) ? "deleted" : "delete_failed";
+			if (!current || current.content !== content || !current.author || current.author.bot || current.webhook_id) return;
+			if (config.enforce) action = await this.deleteMessage(channelId, messageId) ? "deleted" : "delete_failed";
 		}
 		let text = `URL検査: ${inspection.verdict} / ${action}\nchannel: \`${channelId}\` message: \`${messageId}\`\nreason: \`${inspection.reason}\``;
 		if (inspection.verdict === "THREAT_MATCH") {
