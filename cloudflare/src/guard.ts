@@ -68,8 +68,15 @@ interface CacheEntry {
 	checked: number;
 }
 
+const MAX_CACHE_ENTRIES = 4096;
+const MAX_CONCURRENT_CHECKS = 4;
+
 export class GoogleSafeBrowsing {
 	private readonly cache = new Map<string, CacheEntry>();
+	private readonly inFlight = new Map<string, Promise<Verdict>>();
+	private readonly waiters: Array<() => void> = [];
+	private activeRequests = 0;
+
 	constructor(private readonly key: string) {}
 
 	async check(raw: string): Promise<Verdict> {
@@ -80,47 +87,83 @@ export class GoogleSafeBrowsing {
 			if (cached.verdict === "THREAT_MATCH" && now - cached.checked >= 30 * 60_000) return "UNKNOWN";
 			return cached.verdict;
 		}
+		const existing = this.inFlight.get(key);
+		if (existing) return existing;
+
+		const request = this.fetchAndCache(raw, key);
+		this.inFlight.set(key, request);
+		try {
+			return await request;
+		} finally {
+			if (this.inFlight.get(key) === request) this.inFlight.delete(key);
+		}
+	}
+
+	private async fetchAndCache(raw: string, key: string): Promise<Verdict> {
+		await this.acquireSlot();
 		try {
 			const endpoint = new URL("https://safebrowsing.googleapis.com/v5/urls:search");
 			endpoint.searchParams.set("key", this.key);
 			endpoint.searchParams.set("urls", raw);
 			endpoint.searchParams.set("alt", "json");
 			const response = await fetch(endpoint, { signal: AbortSignal.timeout(5_000), redirect: "manual" });
-			if (!response.ok) return "UNKNOWN";
+			if (!response.ok) {
+				await response.body?.cancel();
+				return "UNKNOWN";
+			}
 			const text = await readTextLimited(response, 1 << 20);
 			if (text === undefined) return "UNKNOWN";
 			const data = JSON.parse(text) as {
 				threats?: Array<{ url?: string; threatTypes?: string[] }>;
 				cacheDuration?: string;
 			};
-			const duration = /^(\d+(?:\.\d+)?)s$/.exec(data.cacheDuration ?? "");
+			const duration = /^(\\d+(?:\\.\\d+)?)s$/.exec(data.cacheDuration ?? "");
 			if (!duration || !Number.isFinite(Number(duration[1])) || (data.threats ?? []).some((threat) => !threat.url || !threat.threatTypes?.length)) return "UNKNOWN";
+
 			const verdict: Verdict = data.threats?.length ? "THREAT_MATCH" : "NO_MATCH";
 			const checked = Date.now();
-			for (const [hash, entry] of this.cache) if (checked >= entry.expires) this.cache.delete(hash);
-			if (this.cache.size >= 4096) return "UNKNOWN";
+			for (const [hash, entry] of this.cache) {
+				if (checked >= entry.expires) this.cache.delete(hash);
+			}
+			if (this.cache.size >= MAX_CACHE_ENTRIES) {
+				const oldest = this.cache.keys().next().value;
+				if (oldest !== undefined) this.cache.delete(oldest);
+			}
 			this.cache.set(key, { verdict, checked, expires: checked + Number(duration[1]) * 1000 });
 			return verdict;
 		} catch {
 			return "UNKNOWN";
+		} finally {
+			this.releaseSlot();
 		}
+	}
+
+	private async acquireSlot(): Promise<void> {
+		if (this.activeRequests < MAX_CONCURRENT_CHECKS) {
+			this.activeRequests++;
+			return;
+		}
+		await new Promise<void>((resolve) => this.waiters.push(resolve));
+	}
+
+	private releaseSlot(): void {
+		const next = this.waiters.shift();
+		if (next) next();
+		else this.activeRequests--;
 	}
 
 	async inspect(content: string): Promise<Inspection> {
 		const urls = extractURLs(content);
 		if (!urls.length) return { verdict: "NO_MATCH", count: 0, reason: "" };
 		if (urls.length > 8) return { verdict: "UNKNOWN", count: urls.length, reason: "too_many_urls" };
-		let unknown = "";
-		for (const raw of urls) {
-			if (!publicURL(raw)) {
-				unknown = "privacy_or_unsupported_url";
-				continue;
-			}
-			const verdict = await this.check(raw);
-			if (verdict === "THREAT_MATCH") return { verdict, count: urls.length, reason: "google_threat_match" };
-			if (verdict === "UNKNOWN") unknown = "provider_unavailable";
+
+		const publicUrls = urls.filter(publicURL);
+		let unknown = publicUrls.length === urls.length ? "" : "privacy_or_unsupported_url";
+		const verdicts = await Promise.all(publicUrls.map((raw) => this.check(raw)));
+		if (verdicts.includes("THREAT_MATCH")) {
+			return { verdict: "THREAT_MATCH", count: urls.length, reason: "google_threat_match" };
 		}
+		if (verdicts.includes("UNKNOWN")) unknown = "provider_unavailable";
 		return unknown ? { verdict: "UNKNOWN", count: urls.length, reason: unknown } : { verdict: "NO_MATCH", count: urls.length, reason: "" };
 	}
 }
-
