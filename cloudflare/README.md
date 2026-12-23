@@ -58,6 +58,8 @@ The Cron Trigger can take several minutes to propagate. After it starts, check `
 
 The Durable Object uses the outbound Discord WebSocket client API, which cannot hibernate. A periodic timer keeps the object available for the Gateway; this intentionally consumes Durable Object duration. The account's free allowance is close to the expected duration of one always-on instance, so watch the Cloudflare usage chart and consider an account spending limit. Worker and host restarts still happen; the Gateway session is checkpointed and resumed when possible, with reconnect fallback.
 
+URL checks use the Gateway message snapshot, so routine messages do not need a Discord REST read. The bot fetches the current message only when Safe Browsing reports a threat, to avoid acting on content that has since changed. Up to four URL messages and four Safe Browsing requests are processed at once. Duplicate URL checks share one in-flight request; the bounded in-memory verdict cache holds up to 4,096 entries.
+
 The Worker has no public route and accepts no inbound control requests. The scheduled handler is the only entry point that starts the singleton Bot object. Cloudflare dashboard analytics and runtime logs are not configured to record message content or posted URLs.
 
 ## Known limitations
