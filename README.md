@@ -74,7 +74,7 @@ Example member notice (Japanese):
 
 ## Always-on hosting with Fly.io
 
-The bot keeps an outbound Discord Gateway connection and does not serve HTTP. `fly.toml.example` starts one always-on Machine in Tokyo, configures no public service, and asks Fly to restart the process after exits. Copy it to `fly.toml`, confirm the app name is available, then create the app and deploy with Fly CLI. Fly's current published example for a 256 MB shared CPU Machine is USD $2.19 per 30 days in its lowest-priced regions, before outbound traffic; NRT pricing is region-specific and may be higher. The example starts with enforcement and community sharing disabled.
+The bot keeps an outbound Discord Gateway connection and does not serve HTTP. `fly.toml.example` starts one always-on Machine in Tokyo, configures no public service, and asks Fly to restart the process after exits. Copy it to `fly.toml`, confirm the app name is available, create the app, then configure its required secrets and IDs before the first deploy; otherwise the bot exits on startup. Fly's current published example for a 256 MB shared CPU Machine is USD $2.19 per 30 days in its lowest-priced regions, before outbound traffic; NRT pricing is region-specific and may be higher. The example starts with enforcement and community sharing disabled.
 
 This deploys the full existing Link Guard, not a share-only process. All `DISCORD_CHANNEL_IDS` are still checked with Google Safe Browsing and the in-memory spam detector; automatic deletion stays off in this template, though configured spam alerts may be sent to the log channel.
 
