@@ -163,7 +163,7 @@ export class BotRuntime extends DurableObject<Env> {
 				return;
 			}
 			case 1:
-				this.heartbeat(socket);
+				this.send(socket, { op: 1, d: this.sequence });
 				return;
 			case 7:
 				this.reconnectDelay = 1_000 + Math.floor(Math.random() * 2_000);
@@ -418,7 +418,10 @@ export class BotRuntime extends DurableObject<Env> {
 	private async getMessage(channelId: string, messageId: string): Promise<DiscordMessage | undefined> {
 		try {
 			const response = await this.discordRequest(`/channels/${channelId}/messages/${messageId}`);
-			if (!response.ok) return undefined;
+			if (!response.ok) {
+				await response.body?.cancel();
+				return undefined;
+			}
 			return await response.json() as DiscordMessage;
 		} catch {
 			console.warn("discord message fetch failed");
@@ -443,6 +446,7 @@ export class BotRuntime extends DurableObject<Env> {
 				body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
 			});
 			if (!response.ok) console.warn("discord moderator notification failed");
+			await response.body?.cancel();
 		} catch {
 			console.warn("discord moderator notification failed");
 		}
