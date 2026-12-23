@@ -1,5 +1,5 @@
 {
-	"name": "event-link-guard",
+	"name": "techsava-event-link-guard-gateway",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-23",
 	"workers_dev": false,
