@@ -34,7 +34,7 @@ async function digest(value: string): Promise<string> {
 }
 
 async function urlKeys(content: string): Promise<string[]> {
-	const result: string[] = [];
+	const normalized: string[] = [];
 	const seen = new Set<string>();
 	for (const raw of extractURLs(content)) {
 		try {
@@ -42,17 +42,17 @@ async function urlKeys(content: string): Promise<string[]> {
 			url.protocol = url.protocol.toLowerCase();
 			url.host = url.host.toLowerCase();
 			url.hash = "";
-			const key = await digest(url.toString());
-			if (!seen.has(key)) {
-				seen.add(key);
-				result.push(key);
+			const value = url.toString();
+			if (!seen.has(value)) {
+				seen.add(value);
+				normalized.push(value);
 			}
-			if (result.length === MAX_URLS) break;
+			if (normalized.length === MAX_URLS) break;
 		} catch {
 			// Malformed URLs do not contribute to a spam match.
 		}
 	}
-	return result;
+	return [...new Set(await Promise.all(normalized.map(digest)))];
 }
 
 export class SpamDetector {
@@ -62,11 +62,15 @@ export class SpamDetector {
 	async observe(userId: string, messageId: string, content: string, now = Date.now()): Promise<SpamResult> {
 		if (!userId || !messageId) return { count: 0, alert: false, duplicate: false, capacityExceeded: false };
 		const normalized = content.toLowerCase().trim().split(/\s+/u).filter(Boolean).join(" ");
+		const [text, urls] = await Promise.all([
+			normalized ? digest(normalized) : Promise.resolve(undefined),
+			urlKeys(content),
+		]);
 		const event: Event = {
 			id: messageId,
 			at: now,
-			...(normalized ? { text: await digest(normalized) } : {}),
-			urls: await urlKeys(content),
+			...(text ? { text } : {}),
+			urls,
 		};
 
 		if (!this.lastCleanup || now - this.lastCleanup >= URL_MS) {
