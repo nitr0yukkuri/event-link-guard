@@ -122,9 +122,6 @@ export class GoogleSafeBrowsing {
 
 			const verdict: Verdict = data.threats?.length ? "THREAT_MATCH" : "NO_MATCH";
 			const checked = Date.now();
-			for (const [hash, entry] of this.cache) {
-				if (checked >= entry.expires) this.cache.delete(hash);
-			}
 			if (this.cache.size >= MAX_CACHE_ENTRIES) {
 				const oldest = this.cache.keys().next().value;
 				if (oldest !== undefined) this.cache.delete(oldest);
