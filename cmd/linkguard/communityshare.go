@@ -10,8 +10,10 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// The queue carries only the URL, channel allowlist key and coarse facets.
-// It never holds message, author or role IDs.
+// The outbound share job carries only the URL, channel allowlist key and
+// coarse facets. The separate private queue envelope is used solely to
+// re-check the original operator submission; no message, author or role ID
+// is passed to the ingress.
 type shareJob struct {
 	channel string
 	url     string

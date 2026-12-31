@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -112,11 +111,11 @@ func (c *Client) ShareWithHints(ctx context.Context, channelID, rawURL string, h
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("community share request failed")
+		return &deliveryError{retryable: ctx.Err() == nil}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("community share endpoint returned HTTP %d", resp.StatusCode)
+		return responseError(resp.StatusCode, resp.Header.Get("Retry-After"), time.Now())
 	}
 	var result acceptedResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&result); err != nil || !result.Accepted {
