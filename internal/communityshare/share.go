@@ -24,17 +24,19 @@ var (
 const maxResponseBytes = 1024
 
 type requestBody struct {
-	GuildID   string `json:"guild_id"`
-	ChannelID string `json:"channel_id"`
-	URL       string `json:"url"`
+	GuildID   string   `json:"guild_id"`
+	ChannelID string   `json:"channel_id"`
+	URL       string   `json:"url"`
+	Hints     []string `json:"hints,omitempty"`
 }
 
 type acceptedResponse struct {
 	Accepted bool `json:"accepted"`
 }
 
-// Client sends only an allowlisted channel ID and a public HTTPS URL to the
-// community ingress. It never accepts or retains a message or author object.
+// Client sends an allowlisted channel ID, a public HTTPS URL, and optionally
+// canonical classification hints to the community ingress. It never accepts
+// or retains a message, author object, or role ID.
 type Client struct {
 	endpoint string
 	token    string
@@ -76,6 +78,10 @@ func New(endpoint, secret, guildID string, channelIDs []string) (*Client, error)
 }
 
 func (c *Client) Share(ctx context.Context, channelID, rawURL string) error {
+	return c.ShareWithHints(ctx, channelID, rawURL, nil)
+}
+
+func (c *Client) ShareWithHints(ctx context.Context, channelID, rawURL string, hints []string) error {
 	if c == nil || c.http == nil || c.endpoint == "" || c.token == "" || c.guildID == "" {
 		return errors.New("community sharing is unavailable")
 	}
@@ -90,7 +96,11 @@ func (c *Client) Share(ctx context.Context, channelID, rawURL string) error {
 	if err != nil || !strings.EqualFold(u.Scheme, "https") {
 		return errors.New("community share URL must use HTTPS")
 	}
-	body, err := json.Marshal(requestBody{GuildID: c.guildID, ChannelID: channelID, URL: rawURL})
+	normalized, err := normalizedHints(hints)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(requestBody{GuildID: c.guildID, ChannelID: channelID, URL: rawURL, Hints: normalized})
 	if err != nil {
 		return errors.New("could not encode community share")
 	}

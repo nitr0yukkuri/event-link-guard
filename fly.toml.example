@@ -11,6 +11,8 @@ kill_timeout = "30s"
   SPAM_ENFORCE = "false"
   COMMUNITY_SHARE_ENABLED = "false"
   ACK_COMMUNITY_SHARING = "false"
+  COMMUNITY_SHARE_ROLE_HINTS_ENABLED = "false"
+  ACK_COMMUNITY_ROLE_HINTS = "false"
 
 [processes]
   app = "/linkguard"

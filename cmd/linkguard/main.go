@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -23,7 +22,6 @@ type spamJob struct {
 	channel, id, user string
 	result            spam.Result
 }
-type shareJob struct{ channel, url string }
 
 func main() {
 	token, key, guild, logChannel := os.Getenv("DISCORD_TOKEN"), os.Getenv("GOOGLE_API_KEY"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_LOG_CHANNEL_ID")
@@ -62,8 +60,18 @@ func main() {
 			shareChannels[v] = true
 		}
 	}
+	shareEnabled := os.Getenv("COMMUNITY_SHARE_ENABLED") == "true"
+	operators, operatorErr := communityshare.ConfigureOperators(
+		shareEnabled, os.Getenv("COMMUNITY_SHARE_OPERATOR_IDS"),
+	)
+	if operatorErr != nil {
+		// Fail closed without interrupting unrelated URL/spam moderation.
+		// Do not print the configured IDs or any incoming author ID.
+		slog.Error("community share disabled: invalid operator allowlist")
+		shareEnabled = false
+	}
 	var shareClient *communityshare.Client
-	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
+	if shareEnabled {
 		if os.Getenv("ACK_COMMUNITY_SHARING") != "true" {
 			slog.Error("review the community sharing notice before enabling the bridge")
 			os.Exit(1)
@@ -88,6 +96,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	roleHints := startupRoleHints(shareClient != nil, os.Getenv, slog.Default())
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
 	shareJobs := make(chan shareJob, 128)
@@ -114,37 +123,19 @@ func main() {
 		}
 	}
 	enqueueCommunityShare := func(e *discordgo.MessageCreate) {
-		if shareClient == nil ||
-			e.Message == nil ||
-			e.GuildID != guild ||
-			!shareChannels[e.ChannelID] ||
-			e.Author == nil ||
-			e.Author.Bot ||
-			e.Author.System ||
-			e.WebhookID != "" ||
-			e.Type != discordgo.MessageTypeDefault {
+		if shareClient == nil {
 			return
 		}
-		urls := guard.Extract(e.Content)
-		if len(urls) == 0 {
-			return
-		}
-		if len(urls) > 5 {
+		pending, tooMany := communityShareJobs(e, guild, shareChannels, operators, roleHints)
+		if tooMany {
 			slog.Warn("community share message exceeded URL limit")
 			return
 		}
-		for _, raw := range urls {
-			if _, ok := guard.PublicURL(raw); !ok {
-				continue
-			}
-			u, err := url.Parse(raw)
-			if err != nil || !strings.EqualFold(u.Scheme, "https") {
-				continue
-			}
+		for _, pendingJob := range pending {
 			select {
 			case <-ctx.Done():
 				return
-			case shareJobs <- shareJob{e.ChannelID, raw}:
+			case shareJobs <- pendingJob:
 			default:
 				slog.Warn("community share queue full")
 				return
@@ -216,7 +207,7 @@ func main() {
 					return
 				case j := <-shareJobs:
 					c, done := context.WithTimeout(ctx, 6*time.Second)
-					err := shareClient.Share(c, j.channel, j.url)
+					err := shareClient.ShareWithHints(c, j.channel, j.url, j.hints)
 					done()
 					if err != nil {
 						slog.Warn("community share submission failed")
@@ -282,7 +273,7 @@ func main() {
 		wg.Wait()
 		os.Exit(1)
 	}
-	slog.Info("started", "enforce", enforce, "spam_enforce", spamEnforce, "community_share", shareClient != nil)
+	slog.Info("started", "enforce", enforce, "spam_enforce", spamEnforce, "community_share", shareClient != nil, "community_role_hints", roleHints != nil)
 	<-ctx.Done()
 	_ = s.Close()
 	wg.Wait()
