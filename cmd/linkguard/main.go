@@ -108,7 +108,8 @@ func main() {
 	}
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
-	shareJobs := make(chan shareJob, 128)
+	shareJobs := make(chan queuedShare, 128)
+	var shareStats deliveryMetrics
 	s, err := discordgo.New("Bot " + token)
 	if err != nil {
 		slog.Error("discord setup failed")
@@ -137,15 +138,22 @@ func main() {
 		}
 		pending, tooMany := communityShareJobs(e, guild, shareChannels, operators, roleHints)
 		if tooMany {
+			shareStats.oversize.Add(1)
 			slog.Warn("community share message exceeded URL limit")
 			return
 		}
-		for _, pendingJob := range pending {
+		for idx, pendingJob := range pending {
+			if e.ID == "" {
+				return
+			}
+			queued := queuedShare{job: pendingJob, messageID: e.ID, expiresAt: time.Now().Add(2 * time.Minute)}
 			select {
 			case <-ctx.Done():
 				return
-			case shareJobs <- pendingJob:
+			case shareJobs <- queued:
+				shareStats.queued.Add(1)
 			default:
+				shareStats.overflow.Add(uint64(len(pending) - idx))
 				slog.Warn("community share queue full")
 				return
 			}
@@ -207,20 +215,52 @@ func main() {
 		}
 	}()
 	if shareClient != nil {
-		wg.Add(1)
+		wg.Add(2)
 		go func() {
 			defer wg.Done()
+			var cooldown time.Time
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case j := <-shareJobs:
-					c, done := context.WithTimeout(ctx, 6*time.Second)
-					err := shareClient.ShareWithHints(c, j.channel, j.url, j.hints)
-					done()
-					if err != nil {
-						slog.Warn("community share submission failed")
+				case queued := <-shareJobs:
+					if !time.Now().Before(queued.expiresAt) {
+						shareStats.expired.Add(1)
+						continue
 					}
+					c, expire := context.WithDeadline(ctx, queued.expiresAt)
+					c, done := context.WithTimeout(c, 80*time.Second)
+					j := queued.job
+					result := communityshare.Deliver(c, cooldown, func(attempt context.Context) error {
+						return shareClient.ShareWithHints(attempt, j.channel, j.url, j.hints)
+					}, func(check context.Context) bool {
+						check, cancelCheck := context.WithTimeout(check, 5*time.Second)
+						defer cancelCheck()
+						m, err := s.ChannelMessage(j.channel, queued.messageID, discordgo.WithContext(check))
+						if err != nil || m == nil || m.ID != queued.messageID {
+							return false
+						}
+						return stillShareable(m, j, guild, shareChannels, operators, roleHints)
+					})
+					done()
+					expire()
+					if result.CooldownUntil.After(cooldown) {
+						cooldown = result.CooldownUntil
+					}
+					shareStats.record(result)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					shareStats.log(len(shareJobs))
 				}
 			}
 		}()
@@ -286,4 +326,7 @@ func main() {
 	<-ctx.Done()
 	_ = s.Close()
 	wg.Wait()
+	if shareClient != nil {
+		shareStats.log(len(shareJobs))
+	}
 }
