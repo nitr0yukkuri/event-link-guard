@@ -56,7 +56,7 @@ Explicit HTTP(S) extraction does not reproduce Discord's renderer. Bare domains,
 
 ## Optional community event sharing bridge
 
-The bridge is disabled by default. When explicitly enabled, it inspects only new messages in `COMMUNITY_SHARE_CHANNEL_IDS`, which must also be in `DISCORD_CHANNEL_IDS`. It skips bots, webhooks and system messages. It sends at most five explicit HTTPS URLs per message; a message with more than five URLs is skipped. Each request contains only `{guild_id, channel_id, url}` and goes to the configured HTTPS community ingress. The bridge does not send the message body, author, message ID or attachments. It does not backfill history or process edits. The ingress applies its own exact guild/channel and official-source allowlists, deduplicates URLs and creates an unpublished review candidate. A moderator must review and approve each event.
+The bridge is disabled by default. When explicitly enabled, it inspects only new messages in `COMMUNITY_SHARE_CHANNEL_IDS`, which must also be in `DISCORD_CHANNEL_IDS`. It skips bots, webhooks and system messages. It sends at most five explicit HTTPS URLs per message; a message with more than five URLs is skipped. By default, each request contains only `{guild_id, channel_id, url}` and goes to the configured HTTPS community ingress. A separately opted-in classification hint extension is described below. The bridge does not send the message body, author, message ID or attachments. It does not backfill history or process edits. The ingress applies its own exact guild/channel and official-source allowlists, deduplicates URLs and creates an unpublished review candidate. A moderator must review and approve each event.
 
 The URL queue is in memory and bounded to 128 items. Queue overflow, network failure and ingress rate limits can drop a share; the bot logs only a generic failure, and the URL can be shared again. The ingress never receives a Discord user ID or message ID.
 
@@ -67,6 +67,51 @@ Before enabling, confirm the selected channels, source rules and member notice. 
 Suggested notice:
 
 > このチャンネルの新着投稿に含まれる公開HTTPS URLをイベント候補の確認用として運営用サービスへ送ります。受信側は公式ホストの個別イベントページと確認できたURLだけを候補化します。投稿本文・投稿者・メッセージIDはそのサービスへ送りません。受信側は正規化したURLを重複判定と掲載確認のために保存し、現在は自動期限がありません。Discord上の投稿を削除してもURL記録は消えず、運営者への連絡で削除します。候補は運営者が公式情報を確認してから掲載します。個人情報、認証付きURL、限定公開リンクは投稿しないでください。訂正・撤回は運営者へ連絡してください。
+
+### Optional role mention classification hints
+
+The bridge can include an optional `hints` array of canonical facet suggestions derived from role mentions in a *new* allowed event-share message. The values are intended to help editorial review: a mention is neither official event evidence nor permission to publish. The LP ingress must support the extension **before** the bot is enabled; a receiver that accepts only the three legacy fields may reject a hinted request.
+
+- Enable the normal bridge and its acknowledgement first. Separately set `COMMUNITY_SHARE_ROLE_HINTS_ENABLED=true`, `ACK_COMMUNITY_ROLE_HINTS=true` after publishing the additional member notice below, and `COMMUNITY_SHARE_ROLE_HINTS` to a JSON object mapping explicitly reviewed Discord role IDs to canonical hints. Disabled by default; when disabled, the legacy payload and behavior do not change. Enabling without the bridge, acknowledgement, or a valid nonempty configuration fails startup rather than silently transmitting information without notice.
+- Store the mapping in deployment configuration or a secret. Never use example IDs in production. Unknown Discord role mentions are ignored; raw role IDs, author/member roles, message body, message ID and attachments are not added to the share job or sent to the ingress. The bot uses Discord's actual mention role IDs, not role-name guesses, member profiling or a string search of the message. It does not request additional Gateway intents, grant roles, or generate pings.
+- Every hint must be one of these 19 stable values:
+
+| Facet | Allowed canonical values |
+| --- | --- |
+| Category | `category:conference`, `category:hackathon`, `category:meetup` |
+| Student support | `support:yes` |
+| Topic | `topic:frontend`, `topic:backend`, `topic:infrastructure`, `topic:mobile`, `topic:security` |
+| Region | `region:kansai`, `region:kanto`, `region:tokai`, `region:kyushu`, `region:hokkaido`, `region:tohoku`, `region:hokuriku_koshinetsu`, `region:chugoku_shikoku`, `region:overseas` |
+| Format | `format:online` |
+
+For example, in a dedicated test server with synthetic IDs:
+
+```json
+{
+  "123456789012345670": "topic:infrastructure",
+  "123456789012345671": "region:kansai",
+  "123456789012345672": "support:yes"
+}
+```
+
+For a matching one-link message, the outbound body is:
+
+```json
+{
+  "guild_id": "12345678901234567",
+  "channel_id": "23456789012345678",
+  "url": "https://events.example.org/123",
+  "hints": ["region:kansai", "topic:infrastructure"]
+}
+```
+
+The hint array is sorted, deduplicated, and limited to 19 values; the key is omitted entirely when no matching hint exists. If more than one distinct explicit HTTP(S) URL appears, no hints are attached to any URL, even if some URLs are later rejected by the existing safety filter. Invalid configuration (including duplicate IDs, unknown facets, malformed or oversized JSON) is rejected without printing its contents. No history, edits, bot/system/webhook messages, or unauthorized channels are added to the collection scope.
+
+Additional member notice for this opt-in (Japanese):
+
+> イベント共有の許諾済みチャンネルでは、新着の公開イベントURLと同じ投稿に含まれる、運営者が設定した興味・地域・形式等のロールメンションから、粗い分類候補（例：関西・インフラ）を作り、確認用としてURLと一緒に運営サービスへ送る場合があります。ロールID・投稿者・投稿本文・メッセージID・個人の保有ロールはこの連携へ送信しません。複数URLの投稿には分類候補を付けません。分類候補は公式情報の確認や公開承認とは別です。訂正・撤回は運営者へご連絡ください。
+
+Rollout: deploy the compatible ingress first in an isolated staging environment, confirm the notice, channel allowlist and role-ID mapping, then enable both new gates on the bot. Test a single synthetic URL, a message without role mentions, and ambiguous multiple URLs. Hints should remain review-only and unpublished. Setting `COMMUNITY_SHARE_ROLE_HINTS_ENABLED=false` restores the existing v1 payload without touching the URL-sharing bridge or moderation. No production rollout or real Discord permission change is part of this implementation.
 
 Example member notice (Japanese):
 
