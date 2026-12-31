@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"net/url"
 	"strings"
 
@@ -17,6 +18,27 @@ type shareJob struct {
 	channel string
 	url     string
 	hints   []string
+}
+
+// startupRoleHints is the optional hint gate at the application startup boundary.
+// A stopped bridge ignores stale hint configuration; a malformed enabled hint
+// mapping falls back to the existing URL-only bridge without stopping moderation.
+func startupRoleHints(shareActive bool, getenv func(string) string, logger *slog.Logger) *communityshare.RoleHintMapping {
+	if !shareActive {
+		return nil
+	}
+	hints, err := communityshare.ConfigureRoleHints(
+		getenv("COMMUNITY_SHARE_ROLE_HINTS_ENABLED") == "true",
+		getenv("ACK_COMMUNITY_ROLE_HINTS") == "true",
+		true,
+		getenv("COMMUNITY_SHARE_ROLE_HINTS"),
+	)
+	if err != nil {
+		// Generic log only: no raw mapping, error details, IDs, or URLs.
+		logger.Warn("community role hints disabled: invalid configuration")
+		return nil
+	}
+	return hints
 }
 
 func communityShareJobs(e *discordgo.MessageCreate, guild string, shareChannels map[string]bool, operators *communityshare.OperatorAllowlist, roleHints *communityshare.RoleHintMapping) ([]shareJob, bool) {
