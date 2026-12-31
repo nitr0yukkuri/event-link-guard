@@ -17,12 +17,13 @@ type shareJob struct {
 	hints   []string
 }
 
-func communityShareJobs(e *discordgo.MessageCreate, guild string, shareChannels map[string]bool, roleHints *communityshare.RoleHintMapping) ([]shareJob, bool) {
+func communityShareJobs(e *discordgo.MessageCreate, guild string, shareChannels map[string]bool, operators *communityshare.OperatorAllowlist, roleHints *communityshare.RoleHintMapping) ([]shareJob, bool) {
 	if e == nil ||
 		e.Message == nil ||
 		e.GuildID != guild ||
 		!shareChannels[e.ChannelID] ||
 		e.Author == nil ||
+		!operators.Allows(e.Author.ID) ||
 		e.Author.Bot ||
 		e.Author.System ||
 		e.WebhookID != "" ||

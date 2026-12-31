@@ -60,8 +60,18 @@ func main() {
 			shareChannels[v] = true
 		}
 	}
+	shareEnabled := os.Getenv("COMMUNITY_SHARE_ENABLED") == "true"
+	operators, operatorErr := communityshare.ConfigureOperators(
+		shareEnabled, os.Getenv("COMMUNITY_SHARE_OPERATOR_IDS"),
+	)
+	if operatorErr != nil {
+		// Fail closed without interrupting unrelated URL/spam moderation.
+		// Do not print the configured IDs or any incoming author ID.
+		slog.Error("community share disabled: invalid operator allowlist")
+		shareEnabled = false
+	}
 	var shareClient *communityshare.Client
-	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
+	if shareEnabled {
 		if os.Getenv("ACK_COMMUNITY_SHARING") != "true" {
 			slog.Error("review the community sharing notice before enabling the bridge")
 			os.Exit(1)
@@ -87,7 +97,7 @@ func main() {
 		}
 	}
 	roleHints, err := communityshare.ConfigureRoleHints(
-		os.Getenv("COMMUNITY_SHARE_ROLE_HINTS_ENABLED") == "true",
+		operatorErr == nil && os.Getenv("COMMUNITY_SHARE_ROLE_HINTS_ENABLED") == "true",
 		os.Getenv("ACK_COMMUNITY_ROLE_HINTS") == "true",
 		shareClient != nil,
 		os.Getenv("COMMUNITY_SHARE_ROLE_HINTS"),
@@ -125,7 +135,7 @@ func main() {
 		if shareClient == nil {
 			return
 		}
-		pending, tooMany := communityShareJobs(e, guild, shareChannels, roleHints)
+		pending, tooMany := communityShareJobs(e, guild, shareChannels, operators, roleHints)
 		if tooMany {
 			slog.Warn("community share message exceeded URL limit")
 			return
