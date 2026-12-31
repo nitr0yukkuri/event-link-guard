@@ -96,16 +96,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	roleHints, err := communityshare.ConfigureRoleHints(
-		operatorErr == nil && os.Getenv("COMMUNITY_SHARE_ROLE_HINTS_ENABLED") == "true",
-		os.Getenv("ACK_COMMUNITY_ROLE_HINTS") == "true",
-		shareClient != nil,
-		os.Getenv("COMMUNITY_SHARE_ROLE_HINTS"),
-	)
-	if err != nil {
-		slog.Error("community role hints config invalid", "error", err)
-		os.Exit(1)
-	}
+	roleHints := startupRoleHints(shareClient != nil, os.Getenv, slog.Default())
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
 	shareJobs := make(chan shareJob, 128)
