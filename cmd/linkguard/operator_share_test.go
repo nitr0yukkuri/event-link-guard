@@ -102,6 +102,8 @@ func TestOperatorMessageEligibility(t *testing.T) {
 			m.Content = "[A](https://event.example.org/a)[B](https://event.example.org/b)"
 		}, false},
 		{"nested URL", func(m *discordgo.Message) { m.Content = "https://event.example.org/a/HTTPS://event.example.org/b" }, false},
+		{"adjacent host URL", func(m *discordgo.Message) { m.Content = "https://event.example.orghttps://event.example.org/a" }, false},
+		{"comma adjacent URL", func(m *discordgo.Message) { m.Content = "https://event.example.org/a,https://event.example.org/b" }, false},
 		{"encoded nested URL", func(m *discordgo.Message) {
 			m.Content = "https://event.example.org/a/https%3a%2f%2fevent.example.org/b"
 		}, false},

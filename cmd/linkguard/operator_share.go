@@ -110,8 +110,9 @@ func operatorShareURL(m *discordgo.Message, guild string, channels, operators ma
 	// The legacy extractor may absorb adjacent Markdown links into a single
 	// token. Never forward an ambiguous nested URL in canonical mode, even
 	// when the inner scheme is percent-encoded in the path.
+	lower := strings.ToLower(raw)
 	path := strings.ToLower(u.Path)
-	if strings.Contains(path, "https://") || strings.Contains(path, "http://") {
+	if strings.Count(lower, "https://")+strings.Count(lower, "http://") != 1 || strings.Contains(path, "https://") || strings.Contains(path, "http://") {
 		return ""
 	}
 	return raw
