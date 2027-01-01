@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -116,5 +119,51 @@ func TestCanonicalOnlyReadyIdentityAndMessageEligibility(t *testing.T) {
 	}
 	if _, ok := canonicalOnlyJob(cfg, true, nil); ok {
 		t.Fatal("nil message accepted")
+	}
+}
+
+func TestCanonicalStartupWatchdogNeverWaitsForBlockedOpen(t *testing.T) {
+	started, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	begin := time.Now()
+	err := waitCanonicalOperation(context.Background(), 20*time.Millisecond, func() error {
+		close(started)
+		<-release
+		close(exited)
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) > time.Second {
+		t.Fatalf("blocked startup did not return promptly: %v", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("operation never started")
+	}
+	select {
+	case <-exited:
+		t.Fatal("operation was not actually blocked")
+	default:
+	}
+}
+
+func TestCanonicalStartupWatchdogCancelsAndPropagatesCompletion(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go func() { <-started; cancel() }()
+	err := waitCanonicalOperation(ctx, time.Second, func() error { close(started); <-release; return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("startup cancellation not propagated: %v", err)
+	}
+	if err := waitCanonicalOperation(ctx, time.Second, func() error { t.Fatal("canceled operation started"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled operation accepted")
+	}
+	if err := waitCanonicalOperation(context.Background(), time.Second, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	expected := errors.New("synthetic startup error")
+	if err := waitCanonicalOperation(context.Background(), time.Second, func() error { return expected }); err != expected {
+		t.Fatalf("operation error lost: %v", err)
 	}
 }

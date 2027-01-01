@@ -93,6 +93,31 @@ func canonicalOnlyJob(cfg canonicalOnlyConfig, identityReady bool, m *discordgo.
 	return shareJob{channel: m.ChannelID, url: raw}, true
 }
 
+// Discordgo Open holds its session mutex while waiting for Hello/Ready. Do
+// not call Close against a blocked Open: a timeout returns to main, which
+// exits nonzero and terminates the isolated process/socket. Result is buffered
+// so a late operation completion never blocks the watchdog.
+func waitCanonicalOperation(ctx context.Context, limit time.Duration, operation func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- operation() }()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return context.DeadlineExceeded
+	case err := <-done:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+}
+
 func runCanonicalOnly(getenv func(string) string) error {
 	cfg, err := loadCanonicalOnlyConfig(getenv)
 	if err != nil {
@@ -114,7 +139,7 @@ func runCanonicalOnly(getenv func(string) string) error {
 	s.SyncEvents = true
 	s.LogLevel = -1
 	s.ShouldReconnectOnError = false
-	var ready, wrongBot, disconnected atomic.Bool
+	var ready, startupOK, wrongBot, disconnected atomic.Bool
 	jobs := make(chan shareJob, 128)
 	s.AddHandler(func(_ *discordgo.Session, e *discordgo.Ready) {
 		if !canonicalReadyMatches(cfg, e) {
@@ -136,7 +161,7 @@ func runCanonicalOnly(getenv func(string) string) error {
 		if e == nil {
 			return
 		}
-		j, ok := canonicalOnlyJob(cfg, ready.Load() && !wrongBot.Load(), e.Message)
+		j, ok := canonicalOnlyJob(cfg, startupOK.Load() && ready.Load() && !wrongBot.Load(), e.Message)
 		if !ok {
 			return
 		}
@@ -147,6 +172,19 @@ func runCanonicalOnly(getenv func(string) string) error {
 			slog.Warn("canonical share-only queue full")
 		}
 	})
+	// No queue consumer or accepted message before both Open and Ready have
+	// completed. If Open blocks, fail closed without trying to acquire its mutex.
+	if err := waitCanonicalOperation(ctx, 30*time.Second, s.Open); err != nil {
+		cancel()
+		if wrongBot.Load() {
+			return errors.New("canonical share-only bot identity mismatch")
+		}
+		return errors.New("canonical share-only Discord startup failed or timed out")
+	}
+	if !ready.Load() || wrongBot.Load() || ctx.Err() != nil {
+		return errors.New("canonical share-only Discord startup identity unverified")
+	}
+	startupOK.Store(true)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -168,15 +206,14 @@ func runCanonicalOnly(getenv func(string) string) error {
 			}
 		}
 	}()
-	if err := s.Open(); err != nil {
-		cancel()
-		wg.Wait()
-		return errors.New("canonical share-only Discord connection failed")
-	}
 	slog.Info("canonical share-only connected")
 	<-ctx.Done()
-	_ = s.Close()
+	startupOK.Store(false)
+	closeErr := waitCanonicalOperation(context.Background(), 5*time.Second, s.Close)
 	wg.Wait()
+	if closeErr != nil {
+		return errors.New("canonical share-only Discord shutdown failed or timed out")
+	}
 	if wrongBot.Load() {
 		return errors.New("canonical share-only bot identity mismatch")
 	}
