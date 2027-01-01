@@ -8,16 +8,30 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
           cache: false
-      - run: go mod tidy
+      - name: Verify pinned build toolchain
+        run: |
+          expected=$(awk '$1=="go" {print $2}' go.mod)
+          builder=$(sed -nE 's/^FROM golang:([0-9]+\.[0-9]+\.[0-9]+)-alpine[^@ ]*@sha256:[0-9a-f]{64} AS build$/\1/p' Dockerfile)
+          test "$(go env GOVERSION)" = "go$expected"
+          test "$builder" = "$expected"
+      - run: go mod tidy -diff
+      - run: go mod verify
       - run: go vet ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - run: go test -race ./...
       - run: go build ./cmd/linkguard
+      - name: Scan symbol-retaining static build
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/linkguard-scan" ./cmd/linkguard
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -mode binary "$RUNNER_TEMP/linkguard-scan"
       - name: Build container image
         run: docker build --tag event-link-guard:ci .
