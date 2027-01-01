@@ -25,6 +25,18 @@ type spamJob struct {
 type shareJob struct{ channel, url string }
 
 func main() {
+	shareOnly, err := canonicalOnlyRequested(os.Getenv)
+	if err != nil {
+		slog.Error("canonical share-only configuration invalid", "error", err)
+		os.Exit(1)
+	}
+	if shareOnly {
+		if err := runCanonicalOnly(os.Getenv); err != nil {
+			slog.Error("canonical share-only stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	token, key, guild, logChannel := os.Getenv("DISCORD_TOKEN"), os.Getenv("GOOGLE_API_KEY"), os.Getenv("DISCORD_GUILD_ID"), os.Getenv("DISCORD_LOG_CHANNEL_ID")
 	channels := map[string]bool{}
 	for _, v := range strings.Split(os.Getenv("DISCORD_CHANNEL_IDS"), ",") {
