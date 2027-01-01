@@ -169,3 +169,34 @@ func TestShareDoesNotFollowRedirects(t *testing.T) {
 		t.Fatalf("redirect target received %d requests", targetCalls.Load())
 	}
 }
+
+// Receipt replay is receiver-owned. The sender doesn't persist Discord IDs or
+// auto-retry a failed share. An accepted duplicate remains a successful receipt.
+func TestDuplicateReceiptDoesNotRetry(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload) != 3 {
+			t.Error("invalid replay payload")
+		}
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"accepted":true,"duplicate":false}`))
+		} else {
+			_, _ = w.Write([]byte(`{"accepted":true,"duplicate":true}`))
+		}
+	}))
+	defer server.Close()
+	client, err := New(server.URL+"/share", testToken, testGuild, []string{testChannel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.http = server.Client()
+	for i := 0; i < 2; i++ {
+		if err := client.Share(context.Background(), testChannel, "https://events.example.org/hackathon/1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("unexpected receipt request count: %d", calls.Load())
+	}
+}
