@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"event-link-guard/internal/communityshare"
 	"event-link-guard/internal/guard"
 	"event-link-guard/internal/spam"
 	"github.com/bwmarrin/discordgo"
@@ -56,38 +55,12 @@ func main() {
 		slog.Error("invalid spam channel config")
 		os.Exit(1)
 	}
-	shareChannels := map[string]bool{}
-	for _, v := range strings.Split(os.Getenv("COMMUNITY_SHARE_CHANNEL_IDS"), ",") {
-		if v = strings.TrimSpace(v); v != "" {
-			shareChannels[v] = true
-		}
+	share, err := loadShareConfig(os.Getenv, guild, logChannel, channels)
+	if err != nil {
+		slog.Error("community share config invalid", "error", err)
+		os.Exit(1)
 	}
-	var shareClient *communityshare.Client
-	if os.Getenv("COMMUNITY_SHARE_ENABLED") == "true" {
-		if os.Getenv("ACK_COMMUNITY_SHARING") != "true" {
-			slog.Error("review the community sharing notice before enabling the bridge")
-			os.Exit(1)
-		}
-		channelIDs := make([]string, 0, len(shareChannels))
-		for channel := range shareChannels {
-			if !channels[channel] || channel == logChannel {
-				slog.Error("community share channels must be monitored channels, not the log channel")
-				os.Exit(1)
-			}
-			channelIDs = append(channelIDs, channel)
-		}
-		var err error
-		shareClient, err = communityshare.New(
-			os.Getenv("COMMUNITY_SHARE_URL"),
-			os.Getenv("COMMUNITY_SHARE_TOKEN"),
-			guild,
-			channelIDs,
-		)
-		if err != nil {
-			slog.Error("community share config invalid", "error", err)
-			os.Exit(1)
-		}
-	}
+	shareClient, shareChannels := share.client, share.channels
 	detector := spam.New()
 	spamJobs := make(chan spamJob, 128)
 	shareJobs := make(chan shareJob, 128)
@@ -123,6 +96,18 @@ func main() {
 			e.Author.System ||
 			e.WebhookID != "" ||
 			e.Type != discordgo.MessageTypeDefault {
+			return
+		}
+		if share.operators != nil {
+			raw := operatorShareURL(e.Message, guild, shareChannels, share.operators)
+			if raw != "" {
+				select {
+				case <-ctx.Done():
+				case shareJobs <- shareJob{e.ChannelID, raw}:
+				default:
+					slog.Warn("community share queue full")
+				}
+			}
 			return
 		}
 		urls := guard.Extract(e.Content)
