@@ -20,7 +20,7 @@ A lightweight Discord security bot written in Go for event-sharing communities. 
 
 ## Setup
 
-1. Install a currently supported Go version (module requires Go 1.23+).
+1. Install Go 1.27.5 (the exact supported release used by the `go.mod` requirement, CI and pinned Docker build image).
 2. Create a bot at https://discord.com/developers/applications and enable Message Content Intent.
 3. Grant View Channel and Read Message History for monitored channels; grant Manage Messages only if deletion is enabled. Grant View Channel and Send Messages for the private log channel. Administrator is not required.
 4. Enable Google Safe Browsing API and create an API-restricted key.
@@ -37,12 +37,22 @@ $env:DISCORD_LOG_CHANNEL_ID='ADMIN_LOG_CHANNEL_ID'
 $env:ACK_URL_SHARING='true'
 $env:ENFORCE='false'
 $env:SPAM_ENFORCE='false'
-go mod tidy
+go mod tidy -diff
+go mod verify
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 go test -race ./...
 go run ./cmd/linkguard
 ```
 
 Channel IDs can be comma separated. Optional SPAM_CHANNEL_IDS defaults to DISCORD_CHANNEL_IDS. The log channel must not be monitored. The app does not load .env automatically. Never commit credentials. A continuously running host is needed.
+
+## Build toolchain and vulnerability checks
+
+As of 2027-01-01, [Go release policy and history](https://go.dev/doc/devel/release) lists supported Go 1.27.5 and 1.26.12, including security fixes. Go 1.25 is outside the supported release window. The CI previously selected `stable` while the Docker builder selected `golang:1.25-alpine`. The module, CI and the [official multi-architecture Docker builder](https://hub.docker.com/_/golang) now use one exact patch release; CI rejects a mismatched builder version and checks module reproducibility. `GOTOOLCHAIN=local` prevents silent compiler switching in both builds. The image index digest is pinned, including Linux amd64 and arm64 entries, and the final distroless image is unchanged.
+
+For the unchanged pre-update source (`3461b22c`), a local source scan using [`govulncheck` v1.11.0](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) and the [official Go vulnerability database](https://vuln.go.dev) reported 39 reachable standard-library vulnerabilities under the local Go 1.25.0 compiler (exit 3), and 0 reachable vulnerabilities under Go 1.27.5 (exit 0). The latter still reports 25 vulnerabilities in required but uncalled modules. These are symbol-level static findings, not an exploit reproduction, deployment audit or proof that all dependencies are safe. The local Go 1.25.0 comparison is not a measurement of the floating Docker image or any deployed binary. A separate static Linux/amd64 build retaining symbols (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath`) also reported 0 symbol-level findings and 24 required-module-only findings (exit 0). The production-shaped stripped build (`-ldflags="-s -w"`) instead reported 24 x/crypto findings (exit 3). [Govulncheck documents](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck#hdr-Limitations) its conservative fallback to all dependencies when symbols are unavailable; the symbol-retaining build did not contain SSH symbols. We do not claim the stripped build is clean, suppress its findings, or treat the report as proof that unreachable symbols are exploitable. The runtime dependency versions are intentionally unchanged; module-only hygiene is a separate review.
+
+CI runs a pinned source scanner against the official database, followed by race tests, normal build, the symbol-retaining static binary scan and local container build. Both scan gates must succeed. The Docker builder independently verifies its actual compiler version against go.mod before compilation. Recheck the supported releases and scanner when updating the toolchain; update go.mod, CI and Docker tag/digest together, then retest before a separately approved deployment. CI does not push the image or modify a running bot.
 
 ## Privacy and limitations
 
