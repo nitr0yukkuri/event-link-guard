@@ -35,8 +35,15 @@ func loadShareConfig(getenv func(string) string, guild, logChannel string, monit
 	if canonical {
 		prefix, ack = "CANONICAL_SHARE_", "ACK_OPERATOR_ONLY_SHARING"
 		// Never silently fall back to or reuse configured legacy credentials.
-		if legacyURL := getenv("COMMUNITY_SHARE_URL"); legacyURL != "" && getenv(prefix+"URL") == legacyURL {
-			return shareConfig{}, errors.New("canonical community share endpoint must be separate")
+		canonicalURL, err := url.Parse(getenv(prefix + "URL"))
+		if err != nil || canonicalURL.Scheme != "https" || canonicalURL.Hostname() == "" || canonicalURL.User != nil || canonicalURL.Path != "/share" || canonicalURL.RawPath != "" || canonicalURL.RawQuery != "" || canonicalURL.ForceQuery || strings.Contains(getenv(prefix+"URL"), "#") {
+			return shareConfig{}, errors.New("invalid canonical community share endpoint")
+		}
+		if legacyURL := getenv("COMMUNITY_SHARE_URL"); legacyURL != "" {
+			legacyEndpoint, err := url.Parse(legacyURL)
+			if err != nil || legacyEndpoint.Hostname() == "" || normalizedHost(legacyEndpoint) == normalizedHost(canonicalURL) {
+				return shareConfig{}, errors.New("canonical community share host must be separate")
+			}
 		}
 		if legacyToken := getenv("COMMUNITY_SHARE_TOKEN"); legacyToken != "" && getenv(prefix+"TOKEN") == legacyToken {
 			return shareConfig{}, errors.New("canonical community share credential must be separate")
@@ -75,6 +82,12 @@ func loadShareConfig(getenv func(string) string, guild, logChannel string, monit
 	return shareConfig{client: client, channels: channels, operators: operators}, nil
 }
 
+// Compare host identity regardless of case, terminal DNS dot, explicit port or
+// encoded path. Distinct DNS aliases must still be verified by the operator.
+func normalizedHost(u *url.URL) string {
+	return strings.ToLower(strings.TrimRight(u.Hostname(), "."))
+}
+
 // operatorShareURL is used only for the new canonical path. Actor ID is checked
 // in memory and never forwarded or added to the queue. A message with several
 // distinct URLs is ambiguous: reject the whole message, not a selected subset.
@@ -92,6 +105,13 @@ func operatorShareURL(m *discordgo.Message, guild string, channels, operators ma
 	}
 	u, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+		return ""
+	}
+	// The legacy extractor may absorb adjacent Markdown links into a single
+	// token. Never forward an ambiguous nested URL in canonical mode, even
+	// when the inner scheme is percent-encoded in the path.
+	path := strings.ToLower(u.Path)
+	if strings.Contains(path, "https://") || strings.Contains(path, "http://") {
 		return ""
 	}
 	return raw

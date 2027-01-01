@@ -44,6 +44,12 @@ func TestCanonicalShareConfig(t *testing.T) {
 		{"log channel", "CANONICAL_SHARE_CHANNEL_IDS", logID, true, false},
 		{"legacy coexistence", "COMMUNITY_SHARE_ENABLED", "true", true, false},
 		{"reused legacy endpoint", "CANONICAL_SHARE_URL", "https://legacy.example.org/share", true, false},
+		{"legacy case alias", "CANONICAL_SHARE_URL", "https://LEGACY.example.org/share", true, false},
+		{"legacy default port alias", "CANONICAL_SHARE_URL", "https://legacy.example.org:443/share", true, false},
+		{"legacy terminal dot alias", "CANONICAL_SHARE_URL", "https://legacy.example.org./share", true, false},
+		{"encoded path", "CANONICAL_SHARE_URL", "https://ingress.example.org/%73hare", true, false},
+		{"empty query", "CANONICAL_SHARE_URL", "https://ingress.example.org/share?", true, false},
+		{"legacy encoded endpoint", "COMMUNITY_SHARE_URL", "https://INGRESS.example.org:443/%73hare", true, false},
 		{"reused legacy token", "CANONICAL_SHARE_TOKEN", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", true, false},
 		{"no canonical token", "CANONICAL_SHARE_TOKEN", "", true, false},
 		{"no canonical endpoint", "CANONICAL_SHARE_URL", "", true, false},
@@ -92,6 +98,13 @@ func TestOperatorMessageEligibility(t *testing.T) {
 		{"nondefault", func(m *discordgo.Message) { m.Type = discordgo.MessageType(1) }, false},
 		{"no URL", func(m *discordgo.Message) { m.Content = "text" }, false},
 		{"multiple URLs", func(m *discordgo.Message) { m.Content += " https://event.example.org/hackathon/2" }, false},
+		{"adjacent markdown", func(m *discordgo.Message) {
+			m.Content = "[A](https://event.example.org/a)[B](https://event.example.org/b)"
+		}, false},
+		{"nested URL", func(m *discordgo.Message) { m.Content = "https://event.example.org/a/HTTPS://event.example.org/b" }, false},
+		{"encoded nested URL", func(m *discordgo.Message) {
+			m.Content = "https://event.example.org/a/https%3a%2f%2fevent.example.org/b"
+		}, false},
 		{"private URL", func(m *discordgo.Message) { m.Content += "?token=private" }, false},
 		{"http", func(m *discordgo.Message) { m.Content = "http://event.example.org/hackathon/1" }, false},
 	} {
